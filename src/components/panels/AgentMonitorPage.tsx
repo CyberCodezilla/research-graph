@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react';
 import { DEMO_STRATEGIES } from '../../data/demoWorkspace';
 import {
@@ -11,12 +11,23 @@ import {
 } from '../../utils/strategyClient';
 import type { AgentTaskRow } from '../../shared/strategies';
 import type { AgentTaskStatus, TaskKind } from '../../shared/types';
+import { LivePipelineTimeline } from './LivePipelineTimeline';
 
 interface AgentMonitorPageProps {
   /** Active workspace id: a database UUID, or the fixture id when `isLive` is false. */
   workspaceId: string;
   /** True only when an authenticated database workspace is active. */
   isLive: boolean;
+  /** Optional controlled experiment id (e.g. synced from URL search param for reload replay). */
+  selectedExperimentId?: string | null;
+  /** Optional callback invoked when the user picks or clears an experiment. */
+  onSelectExperimentId?: (experimentId: string | null) => void;
+  /** Optional hook to open the shared ExportModal for a finished run. */
+  onOpenRunExport?: (run: { runId: string; label: string }) => void;
+  /** Optional navigation shortcut to the Experiments tab. */
+  onOpenExperiments?: () => void;
+  /** Optional workspace toast notifier. */
+  onShowToast?: (message: string) => void;
 }
 
 function formatLatency(latencyMs: number | null): string {
@@ -51,9 +62,41 @@ const TASK_STATUSES: ReadonlySet<AgentTaskStatus> = new Set([
   'retried',
 ]);
 
-export const AgentMonitorPage: React.FC<AgentMonitorPageProps> = ({ workspaceId, isLive }) => {
-  if (!isLive) return <DemoAgentMonitorPage />;
-  return <LiveAgentMonitorPage workspaceId={workspaceId} />;
+export const AgentMonitorPage: React.FC<AgentMonitorPageProps> = ({
+  workspaceId,
+  isLive,
+  selectedExperimentId,
+  onSelectExperimentId,
+  onOpenRunExport,
+  onOpenExperiments,
+  onShowToast,
+}) => {
+  if (!isLive) {
+    return (
+      <div className="space-y-0">
+        <div className="max-w-7xl mx-auto px-6 pt-6">
+          <div className="border border-dashed border-[var(--border-primary)] bg-[var(--card-bg)] px-4 py-3 text-xs text-[var(--text-dim)] font-sans">
+            <span className="font-mono uppercase text-[10px] font-bold tracking-wider text-[var(--text-primary)] mr-2">
+              Fixture workspace · offline demo
+            </span>
+            The live per-experiment pipeline timeline requires a signed-in database workspace with a
+            real experiment UUID. No stage timings, costs, or approvals are fabricated in demo mode.
+          </div>
+        </div>
+        <DemoAgentMonitorPage />
+      </div>
+    );
+  }
+  return (
+    <LiveAgentMonitorPage
+      workspaceId={workspaceId}
+      selectedExperimentId={selectedExperimentId}
+      onSelectExperimentId={onSelectExperimentId}
+      onOpenRunExport={onOpenRunExport}
+      onOpenExperiments={onOpenExperiments}
+      onShowToast={onShowToast}
+    />
+  );
 };
 
 /** The intentional offline demo. Never presented as measured run output. */
@@ -539,10 +582,18 @@ function TaskDetail({ task }: { task: AgentTaskRow | null }) {
 }
 
 /**
- * Live mode: reads the workspace's persisted `agent_tasks` rows and derives
- * every number on the page from them. There is no fixture fallback here.
+ * Live mode: pairs the per-experiment SSE timeline (stages, inline approval,
+ * live run output, verdict) with the workspace's persisted `agent_tasks`
+ * summary. Never substitutes fixture data for a live workspace.
  */
-const LiveAgentMonitorPage: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
+const LiveAgentMonitorPage: React.FC<Omit<AgentMonitorPageProps, 'isLive'>> = ({
+  workspaceId,
+  selectedExperimentId,
+  onSelectExperimentId,
+  onOpenRunExport,
+  onOpenExperiments,
+  onShowToast,
+}) => {
   const [state, setState] = useState<LiveTasksState>(() => ({
     workspaceId,
     status: 'loading',
@@ -552,10 +603,19 @@ const LiveAgentMonitorPage: React.FC<{ workspaceId: string }> = ({ workspaceId }
   const [revision, setRevision] = useState(0);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
+  const handlePipelineTerminal = useCallback(() => {
+    setRevision((value) => value + 1);
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
-    setState({ workspaceId, status: 'loading', tasks: [], error: null });
+    setState((prev) => ({
+      workspaceId,
+      status: prev.workspaceId === workspaceId && prev.status === 'ready' ? 'ready' : 'loading',
+      tasks: prev.workspaceId === workspaceId ? prev.tasks : [],
+      error: null,
+    }));
     setSelectedTaskId(null);
 
     fetchAgentTasks(workspaceId, controller.signal)
@@ -594,66 +654,69 @@ const LiveAgentMonitorPage: React.FC<{ workspaceId: string }> = ({ workspaceId }
     return latestAgentTask(tasks);
   }, [tasks, selectedTaskId]);
 
-  if (status === 'loading') {
-    return (
-      <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-        <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-          LIVE AGENT_TASKS · DATABASE
-        </div>
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-10 flex items-center justify-center gap-2 text-xs text-[var(--text-dim)]">
-          <Loader2 className="h-4 w-4 animate-spin text-[#f97316]" />
-          Loading agent_tasks rows from the database…
-        </div>
-      </div>
-    );
-  }
-
-  if (status === 'error') {
-    return (
-      <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-        <div className="flex items-start gap-2 border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 font-sans">
-          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
-          <div className="flex-1">
-            <div className="font-bold">Agent tasks unavailable</div>
-            <div>{live?.error ?? 'Failed to load agent tasks'}</div>
-          </div>
-          <button
-            onClick={() => setRevision((value) => value + 1)}
-            className="flex items-center gap-1 text-[10px] text-red-200 hover:text-white"
-          >
-            <RefreshCw className="h-3 w-3" />
-            Retry
-          </button>
-        </div>
-        <div className="border border-dashed border-[var(--border-primary)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-dim)] font-sans">
-          No values are shown because this page never substitutes fixture data for a live
-          workspace.
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-      <div className="flex items-center justify-between gap-3">
+      <LivePipelineTimeline
+        workspaceId={workspaceId}
+        selectedExperimentId={selectedExperimentId}
+        onSelectExperimentId={onSelectExperimentId}
+        onOpenRunExport={onOpenRunExport}
+        onOpenExperiments={onOpenExperiments}
+        onShowToast={onShowToast}
+        onPipelineTerminal={handlePipelineTerminal}
+      />
+
+      <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-primary)]">
         <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
           LIVE AGENT_TASKS · DATABASE
         </div>
         <button
+          type="button"
           onClick={() => setRevision((value) => value + 1)}
           className="flex items-center gap-1 text-[10px] text-[var(--text-dim)] hover:text-[#f97316]"
         >
           <RefreshCw className="h-3 w-3" />
-          Refresh
+          Refresh tasks
         </button>
       </div>
 
-      <KpiCards summary={summary} />
+      {status === 'loading' ? (
+        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-10 flex items-center justify-center gap-2 text-xs text-[var(--text-dim)]">
+          <Loader2 className="h-4 w-4 animate-spin text-[#f97316]" />
+          Loading agent_tasks rows from the database…
+        </div>
+      ) : status === 'error' ? (
+        <div className="space-y-4">
+          <div className="flex items-start gap-2 border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 font-sans">
+            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
+            <div className="flex-1">
+              <div className="font-bold">Agent tasks unavailable</div>
+              <div>{live?.error ?? 'Failed to load agent tasks'}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRevision((value) => value + 1)}
+              className="flex items-center gap-1 text-[10px] text-red-200 hover:text-white"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Retry
+            </button>
+          </div>
+          <div className="border border-dashed border-[var(--border-primary)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-dim)] font-sans">
+            No values are shown because this page never substitutes fixture data for a live
+            workspace.
+          </div>
+        </div>
+      ) : (
+        <>
+          <KpiCards summary={summary} />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <KindTable summaries={kindSummaries} onSelectTask={setSelectedTaskId} />
-        <TaskDetail task={selectedTask} />
-      </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <KindTable summaries={kindSummaries} onSelectTask={setSelectedTaskId} />
+            <TaskDetail task={selectedTask} />
+          </div>
+        </>
+      )}
     </div>
   );
 };

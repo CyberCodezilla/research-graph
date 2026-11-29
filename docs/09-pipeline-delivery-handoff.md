@@ -235,12 +235,22 @@ evidence; no further live provider calls were made.
   the `produced` edge through `projectRunToGraph` in `src/server/pipeline.ts`,
   called by the production stage provider.
 - **Browser client wiring.** `src/utils/pipelineClient.ts` (`subscribeToPipelineStream`
-  and `sendPipelineApproval`) and `src/routes/index.tsx` / `ApprovalModal.tsx`
-  wire the SSE stream and approval POST; live workspace experiment creation
-  still requires an active `experimentId` from a seeded/created experiment.
-  `ExportModal` is wired from the workspace page: `ExperimentsPage`'s
-  `onOpenRunExport` supplies the active run, and the modal reads
-  `/api/runs/:runId/artifacts`.
+  and `sendPipelineApproval`) has two consumers:
+  - `src/routes/index.tsx` / `ApprovalModal.tsx` wire the Console Drawer and modal
+    approval gate from `ExperimentsPage`; live workspace experiment creation uses
+    `POST /api/experiments`. `ExportModal` is wired via `onOpenRunExport` and
+    reads `/api/runs/:runId/artifacts`.
+  - `AgentMonitorPage` (`src/components/panels/AgentMonitorPage.tsx`,
+    `LivePipelineTimeline.tsx`, `pipeline-timeline.ts`) lists workspace
+    experiments from `GET /api/experiments?workspaceId=...`, opens a single
+    monitor-owned SSE stream per selected experiment (acting safely as a
+    follower when another tab/route already owns the claim, or replaying a
+    completed experiment from persisted events and closing on the terminal
+    event), renders the 8 fixed `PIPELINE_STAGES` with linked `agent_task`
+    telemetry, handles inline initial and `REPAIR APPROVAL` gates via
+    `sendPipelineApproval`, displays bounded stdout / `verdict.computed` /
+    artifact links, offers `Detach` (the server continues running; there is no
+    pause), and keeps demo fixture mode strictly separate.
 - **Keep the owner tab open.** The first `GET /api/pipeline/:experimentId`
   claims the experiment's one execution start; every later GET — a native
   `EventSource` reconnect, a second tab, or a reload — is a follower that
