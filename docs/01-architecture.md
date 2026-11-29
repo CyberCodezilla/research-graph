@@ -91,7 +91,7 @@ A heartbeat comment is written every 15 seconds so intermediaries do not drop an
 | branch | `src/server/branch.ts` | clone a spec, change one parameter, link lineage; the same module owns the bounded repair chain | mutate the parent run |
 | UI | `src/routes/index.tsx`, `src/components/` | canvas, evidence, approval, comparison, dashboard | be mistaken for a live database client |
 
-The UI is driven by `fixtures/workspace.json` and `fixtures/hero-spec.ts` when no database workspace UUID is active, with `GET /api/graph` reading workspace-scoped graph rows from Postgres, `/sign-in` and `/sign-up` backed by Neon Auth, and `src/utils/pipelineClient.ts` providing the browser SSE/approval client when an `experimentId` is supplied.
+The UI is driven by `fixtures/workspace.json` and `fixtures/hero-spec.ts` when no database workspace UUID is active, with `GET /api/graph` reading workspace-scoped graph rows from Postgres, `/sign-in` and `/sign-up` backed by Neon Auth, and `src/utils/pipelineClient.ts` providing the browser SSE/approval client for both the `Experiments` console/modal (`?experimentId=`) and `Agent Monitor`'s per-experiment timeline, inline approval, and replay (`?page=agents&monitorExperiment=`).
 
 The offline fixture parses its nodes and edges against the shared graph contracts before rendering. Its tests verify PDF hashes, byte counts, and verbatim chunk locations against the checked-in papers. In either workspace, the edge inspector shows the cited source and page for text evidence, or identifies the run for run evidence.
 

@@ -69,7 +69,7 @@ export interface TimelineArtifactSummary {
 
 export interface TimelineRunState {
   runId: string;
-  attempt: number;
+  attempt: number | null;
   sandboxId: string | null;
   status: 'running' | 'succeeded' | 'failed' | 'timeout';
   startedAt: string;
@@ -529,7 +529,7 @@ export function reduceTimeline(
         event.runId,
         () => ({
           runId: event.runId,
-          attempt: 1,
+          attempt: null,
           sandboxId: null,
           status: 'running',
           startedAt: event.at,
@@ -560,7 +560,7 @@ export function reduceTimeline(
         event.runId,
         () => ({
           runId: event.runId,
-          attempt: 1,
+          attempt: null,
           sandboxId: event.result.sandboxId ?? null,
           status: 'succeeded',
           startedAt: event.at,
@@ -606,7 +606,7 @@ export function reduceTimeline(
         event.runId,
         () => ({
           runId: event.runId,
-          attempt: 1,
+          attempt: null,
           sandboxId: null,
           status: 'failed',
           startedAt: event.at,
@@ -643,7 +643,7 @@ export function reduceTimeline(
         event.runId,
         () => ({
           runId: event.runId,
-          attempt: 1,
+          attempt: null,
           sandboxId: null,
           status: 'timeout',
           startedAt: event.at,
@@ -765,7 +765,7 @@ export function formatTaskTokens(
   completionTokens: number | null,
 ): string {
   if (promptTokens === null && completionTokens === null) return '—';
-  const prompt = promptTokens ?? 0;
-  const completion = completionTokens ?? 0;
-  return `${prompt.toLocaleString()} in / ${completion.toLocaleString()} out`;
+  const prompt = promptTokens !== null ? promptTokens.toLocaleString() : '—';
+  const completion = completionTokens !== null ? completionTokens.toLocaleString() : '—';
+  return `${prompt} in / ${completion} out`;
 }

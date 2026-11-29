@@ -249,7 +249,10 @@ evidence; no further live provider calls were made.
     event), renders the 8 fixed `PIPELINE_STAGES` with linked `agent_task`
     telemetry, handles inline initial and `REPAIR APPROVAL` gates via
     `sendPipelineApproval`, displays bounded stdout / `verdict.computed` /
-    artifact links, offers `Detach` (the server continues running; there is no
+    artifact links, offers `Detach` to close only that client `EventSource`
+    (subject to **"Keep the owner tab open"** below: if that monitor request
+    won the execution claim, detaching aborts the server run per ADR 0003; if
+    following another owner tab, the owner keeps running; there is no server
     pause), and keeps demo fixture mode strictly separate.
 - **Keep the owner tab open.** The first `GET /api/pipeline/:experimentId`
   claims the experiment's one execution start; every later GET — a native

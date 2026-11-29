@@ -9,6 +9,7 @@ import {
   MAX_STDOUT_LINES,
   type AgentTaskRecordedPayload,
   createInitialTimelineState,
+  formatTaskTokens,
   reduceTimeline,
   reduceTimelineAll,
   selectActiveRun,
@@ -344,5 +345,25 @@ describe('pipeline-timeline reducer', () => {
     expect(run?.stdoutTail[0]).toBe('line-46');
     expect(run?.stdoutTail[MAX_STDOUT_LINES - 1]).toBe(`line-${totalLines}`);
     expect(run?.truncatedStdoutLines).toBe(45);
+  });
+
+  it('keeps attempt null when a run is observed mid-flight without run.started and formats partial null tokens honestly', () => {
+    const midRunState = reduceTimelineAll(
+      [
+        {
+          seq: 5,
+          experimentId: EXP_ID,
+          at: isoAt(8),
+          type: 'run.failed',
+          runId: RUN_ID_1,
+          error: 'Process exited with code 1',
+        },
+      ],
+      EXP_ID,
+    );
+    expect(selectActiveRun(midRunState)?.attempt).toBeNull();
+    expect(formatTaskTokens(null, null)).toBe('—');
+    expect(formatTaskTokens(120, null)).toBe('120 in / — out');
+    expect(formatTaskTokens(null, 45)).toBe('— in / 45 out');
   });
 });

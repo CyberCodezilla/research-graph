@@ -148,7 +148,7 @@ describe('AgentMonitorPage & PipelineTimelineBody (#75)', () => {
     expect(text).toContain('$0.0007');
     expect(text).toContain('950 ms');
     expect(text).toContain('Detach');
-    expect(text).toContain('Run continues on server');
+    expect(text).toContain('aborts run if this tab owns it');
     expect(text).not.toMatch(/\bPause\b/i);
     expect(text).toContain('match');
     expect(text).toContain('Export artifacts');

@@ -19,6 +19,7 @@ import type { CriteriaOp, ExperimentSpec, Mode, Verdict } from '../../shared/typ
 import { artifactDownloadUrl, fetchRunArtifactManifest } from '../../utils/artifactClient';
 import { sendPipelineApproval, subscribeToPipelineStream } from '../../utils/pipelineClient';
 import {
+  MAX_STDOUT_LINES,
   STAGE_LABELS,
   createInitialTimelineState,
   formatDurationMs,
@@ -628,13 +629,13 @@ export const PipelineTimelineBody: React.FC<PipelineTimelineBodyProps> = ({
                 type="button"
                 onClick={onDetach}
                 className="flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-primary)] text-xs text-[var(--text-dim)] hover:text-[#f97316] hover:border-[#f97316] transition"
-                title="Disconnects this browser stream only; the pipeline continues running on the server."
+                title="Disconnects this EventSource. Under ADR 0003, if this connection claimed execution start (owner), closing it aborts the server run; if following another owner tab, the owner keeps running."
               >
                 <Unplug className="h-3.5 w-3.5" />
                 Detach
               </button>
               <span className="text-[10px] text-[var(--text-dim)] font-sans">
-                Run continues on server
+                Closes client stream (aborts run if this tab owns it)
               </span>
             </div>
           )}
@@ -710,7 +711,9 @@ export const PipelineTimelineBody: React.FC<PipelineTimelineBodyProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="text-xs font-bold uppercase tracking-wide text-[var(--text-primary)] flex items-center gap-1.5">
                 <Terminal className="h-3.5 w-3.5 text-[#f97316]" />
-                {activeRun ? `Run · Attempt ${activeRun.attempt}` : 'Run output'}
+                {activeRun
+                  ? `Run · Attempt ${activeRun.attempt !== null ? activeRun.attempt : '—'}`
+                  : 'Run output'}
               </div>
               {activeRun && (
                 <span
@@ -752,7 +755,9 @@ export const PipelineTimelineBody: React.FC<PipelineTimelineBodyProps> = ({
 
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px] text-[var(--text-dim)]">
-                    <span>Stdout tail (last {activeRun.stdoutTail.length} / 200 lines)</span>
+                    <span>
+                      Stdout tail (last {activeRun.stdoutTail.length} / {MAX_STDOUT_LINES} lines)
+                    </span>
                     {activeRun.truncatedStdoutLines > 0 && (
                       <span>{activeRun.truncatedStdoutLines} earlier lines trimmed</span>
                     )}
@@ -864,7 +869,10 @@ export const PipelineTimelineBody: React.FC<PipelineTimelineBodyProps> = ({
                       onClick={() =>
                         onOpenRunExport({
                           runId: activeRun.runId,
-                          label: `Attempt ${activeRun.attempt}`,
+                          label:
+                            activeRun.attempt !== null
+                              ? `Attempt ${activeRun.attempt}`
+                              : `Run ${activeRun.runId.slice(0, 8)}`,
                         })
                       }
                       className="flex items-center gap-1 text-[10px] text-[#f97316] hover:underline"
@@ -1201,7 +1209,9 @@ export const LivePipelineTimeline: React.FC<LivePipelineTimelineProps> = ({
       streamCleanupRef.current = null;
     }
     setStreamStatus('detached');
-    onShowToastRef.current?.('Detached monitor stream; run continues on the server.');
+    onShowToastRef.current?.(
+      'Detached monitor stream (if this connection owned the run, server execution aborted; followers leave the owner running).',
+    );
   };
 
   const handleReconnect = () => {
