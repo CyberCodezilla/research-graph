@@ -151,7 +151,7 @@ export const NoteComposerModal: React.FC<NoteComposerModalProps> = ({
                       ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-400'
                       : t.category === 'importance'
                       ? 'border-amber-500/40 bg-amber-500/10 text-amber-400 font-bold'
-                      : 'border-sky-500/40 bg-sky-500/10 text-sky-400'
+                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
                   }`}
                 >
                   <span className="text-[8px] opacity-70 uppercase">{t.category}:</span>

@@ -12,7 +12,7 @@ import {
 } from '../../../server/auth.server'
 import { requireWorkspaceAccess } from '../../../server/auth/workspace.server'
 import { assertSameOrigin } from '../../../server/pipeline-delivery/authorization'
-import { normalizeTagLabel, TAG_CATEGORIES } from '../nodes'
+import { normalizeTagLabel, TAG_CATEGORIES } from '../../../shared/tags'
 import type { TagCategory } from '../../../shared/types'
 
 const UUID_REGEX =

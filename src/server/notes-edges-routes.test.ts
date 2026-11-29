@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { eq, and } from 'drizzle-orm'
-import { normalizeTagLabel, Route as NodesRoute } from '../routes/api/nodes'
+import { Route as NodesRoute } from '../routes/api/nodes'
+import { normalizeTagLabel } from '../shared/tags'
 import { Route as NodeIdRoute } from '../routes/api/nodes/$nodeId'
 import { Route as EdgeIdRoute } from '../routes/api/edges/$edgeId'
 import { Route as GraphRoute } from '../routes/api/graph'
@@ -260,6 +261,8 @@ describeIntegration('Notes, Tags and Edge Review API Integration', () => {
   let seeded: SeededWorkspace
   let secondWorkspace: SeededWorkspace
   let seededEdgeId: string
+  let secondEdgeId: string
+  let createdNoteId: string
 
   beforeAll(async () => {
     testDb = await createTestDatabase(TEST_DATABASE_URL!)
@@ -301,6 +304,41 @@ describeIntegration('Notes, Tags and Edge Review API Integration', () => {
        VALUES ($1, $2, $3, $4, 'supports', 'suggested', $5)`,
       [seededEdgeId, seeded.workspaceId, sourceNodeId, seeded.claimNodeId, chunkId],
     )
+
+    // Seed a valid source, chunk, source node, and edge in secondWorkspace
+    const secondSourceNodeId = randomUUID()
+    const secondChunkId = randomUUID()
+    secondEdgeId = randomUUID()
+
+    await testDb.pool.query(
+      `INSERT INTO sources (id, workspace_id, kind, title, sha256, bytes)
+       VALUES ($1, $2, 'paper', 'Second Test Source', $3, 1000)`,
+      [randomUUID(), secondWorkspace.workspaceId, 'b'.repeat(64)],
+    )
+
+    const [secondSrc] = (
+      await testDb.pool.query(`SELECT id FROM sources WHERE workspace_id = $1 LIMIT 1`, [
+        secondWorkspace.workspaceId,
+      ])
+    ).rows
+
+    await testDb.pool.query(
+      `INSERT INTO source_chunks (id, source_id, ordinal, page, char_start, char_end, text)
+       VALUES ($1, $2, 0, 1, 0, 100, 'Verbatim text for second chunk.')`,
+      [secondChunkId, secondSrc.id],
+    )
+
+    await testDb.pool.query(
+      `INSERT INTO nodes (id, workspace_id, type, title, data)
+       VALUES ($1, $2, 'source', 'Second Source Node Title', '{"type":"source"}')`,
+      [secondSourceNodeId, secondWorkspace.workspaceId],
+    )
+
+    await testDb.pool.query(
+      `INSERT INTO edges (id, workspace_id, source_node_id, target_node_id, relation, status, evidence_chunk_id)
+       VALUES ($1, $2, $3, $4, 'supports', 'suggested', $5)`,
+      [secondEdgeId, secondWorkspace.workspaceId, secondSourceNodeId, secondWorkspace.claimNodeId, secondChunkId],
+    )
   }, 60000)
 
   afterAll(async () => {
@@ -332,6 +370,7 @@ describeIntegration('Notes, Tags and Edge Review API Integration', () => {
     const res = await getPostNodesHandler()({ request: req })
     expect(res.status).toBe(201)
     const note = await res.json()
+    createdNoteId = note.id
 
     expect(note).toMatchObject({
       type: 'note',
@@ -557,6 +596,65 @@ describeIntegration('Notes, Tags and Edge Review API Integration', () => {
     expect(data.code).toBe('EDGE_NOT_FOUND')
   })
 
+  it('PATCH /api/edges/:edgeId: cross-workspace edge returns 404 to avoid leaking existence', async () => {
+    // Attempt to update secondWorkspace's real edge using seeded.workspaceId
+    const req = new Request(`http://localhost:3000/api/edges/${secondEdgeId}`, {
+      method: 'PATCH',
+      headers: {
+        origin: 'http://localhost:3000',
+        host: 'localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        workspaceId: seeded.workspaceId,
+        status: 'accepted',
+      }),
+    })
+
+    const res = await getPatchEdgeHandler()({
+      request: req,
+      params: { edgeId: secondEdgeId },
+    })
+    expect(res.status).toBe(404)
+    const data = await res.json()
+    expect(data.code).toBe('EDGE_NOT_FOUND')
+  })
+
+  it('PATCH /api/edges/:edgeId: resetting status to suggested clears reviewedBy and reviewedAt', async () => {
+    const req = new Request(`http://localhost:3000/api/edges/${seededEdgeId}`, {
+      method: 'PATCH',
+      headers: {
+        origin: 'http://localhost:3000',
+        host: 'localhost:3000',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        workspaceId: seeded.workspaceId,
+        status: 'suggested',
+      }),
+    })
+
+    const res = await getPatchEdgeHandler()({
+      request: req,
+      params: { edgeId: seededEdgeId },
+    })
+    expect(res.status).toBe(200)
+    const edgeData = await res.json()
+
+    expect(edgeData.status).toBe('suggested')
+    expect(edgeData.reviewedBy).toBeNull()
+    expect(edgeData.reviewedAt).toBeNull()
+
+    // Verify in database
+    const [dbEdge] = await testDb.db
+      .select()
+      .from(edges)
+      .where(eq(edges.id, seededEdgeId))
+    expect(dbEdge.status).toBe('suggested')
+    expect(dbEdge.reviewedBy).toBeNull()
+    expect(dbEdge.reviewedAt).toBeNull()
+  })
+
   it('GET /api/graph: returns note node with tags array, untagged nodes with empty array', async () => {
     const req = new Request(`http://localhost:3000/api/graph?workspaceId=${seeded.workspaceId}`, {
       method: 'GET',
@@ -578,11 +676,26 @@ describeIntegration('Notes, Tags and Edge Review API Integration', () => {
       expect(Array.isArray(n.tags)).toBe(true)
     }
 
-    // Edge should include reviewedBy and reviewedAt
+    // Verify the created note node appears in graph with its exact tags
+    const createdNoteInGraph = graph.nodes.find((n: any) => n.id === createdNoteId)
+    expect(createdNoteInGraph).toBeDefined()
+    expect(createdNoteInGraph.type).toBe('note')
+    expect(createdNoteInGraph.title).toBe('Investigation on Feature Importance')
+    expect(createdNoteInGraph.tags).toBeDefined()
+    expect(createdNoteInGraph.tags).toHaveLength(3)
+    expect(createdNoteInGraph.tags).toEqual(
+      expect.arrayContaining([
+        { label: 'feature-importance', category: 'topic' },
+        { label: 'p0', category: 'importance' },
+        { label: 'paper', category: 'source_type' },
+      ]),
+    )
+
+    // Edge should include reviewed status
     const targetEdge = graph.edges.find((e: any) => e.id === seededEdgeId)
     expect(targetEdge).toBeDefined()
-    expect(targetEdge.status).toBe('accepted')
-    expect(targetEdge.reviewedBy).toBe('test-member')
-    expect(targetEdge.reviewedAt).toBeDefined()
+    expect(targetEdge.status).toBe('suggested')
+    expect(targetEdge.reviewedBy).toBeUndefined()
+    expect(targetEdge.reviewedAt).toBeUndefined()
   })
 })

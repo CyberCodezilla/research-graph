@@ -98,7 +98,7 @@ export const nodeTags = pgTable('node_tags', {
   workspaceId: uuid('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }).notNull(),
   nodeId: uuid('node_id').references(() => nodes.id, { onDelete: 'cascade' }).notNull(),
   label: text('label').notNull(),
-  category: tagCategory('category').notNull().default('topic'),
+  category: tagCategory('category').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   unique('node_tags_node_id_label_unique').on(t.nodeId, t.label),

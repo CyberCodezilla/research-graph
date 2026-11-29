@@ -66,6 +66,7 @@ interface ResearchCanvasProps {
   onSelectEdge: (edgeId: string) => void;
   onSelectNode: (nodeId: string | null) => void;
   onOpenNoteComposer?: (viewportCenter?: { x: number; y: number }) => void;
+  getViewportCenterRef?: React.MutableRefObject<(() => { x: number; y: number }) | null>;
 }
 
 function CanvasInner({
@@ -78,9 +79,30 @@ function CanvasInner({
   onSelectEdge,
   onSelectNode,
   onOpenNoteComposer,
+  getViewportCenterRef,
 }: ResearchCanvasProps) {
-  const { setCenter, fitView } = useReactFlow();
+  const { setCenter, fitView, screenToFlowPosition } = useReactFlow();
   const { theme } = useTheme();
+
+  useEffect(() => {
+    if (getViewportCenterRef) {
+      getViewportCenterRef.current = () => {
+        try {
+          return screenToFlowPosition({
+            x: window.innerWidth / 2,
+            y: window.innerHeight / 2,
+          });
+        } catch {
+          return { x: 0, y: 0 };
+        }
+      };
+    }
+    return () => {
+      if (getViewportCenterRef) {
+        getViewportCenterRef.current = null;
+      }
+    };
+  }, [getViewportCenterRef, screenToFlowPosition]);
 
   // Active visualization mode: 'cards' (Structured pipeline) or 'memory' (Organic force-directed graph)
   const [viewMode, setViewMode] = useState<VisualizationMode>('cards');
@@ -116,8 +138,6 @@ function CanvasInner({
     });
     return Array.from(topics).sort();
   }, [initialNodes]);
-
-  const { screenToFlowPosition } = useReactFlow();
 
   const handleOpenNoteComposer = () => {
     if (!onOpenNoteComposer) return;

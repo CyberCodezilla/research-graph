@@ -1,4 +1,4 @@
-import type { NodeTag, TagCategory, GraphNode, GraphEdge } from '../shared/types';
+import type { NodeTag, GraphNode, GraphEdge } from '../shared/types';
 import type { WorkspaceNode } from '../data/demoWorkspace';
 
 export interface CreateNotePayload {

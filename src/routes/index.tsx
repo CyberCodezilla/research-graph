@@ -191,6 +191,7 @@ function WorkspacePage() {
   const [isExportOpen, setIsExportOpen] = useState(false);
   const [isNoteComposerOpen, setIsNoteComposerOpen] = useState(false);
   const [noteCenterPosition, setNoteCenterPosition] = useState<{ x: number; y: number } | null>(null);
+  const getCanvasCenterRef = useRef<(() => { x: number; y: number }) | null>(null);
   const [exportRun, setExportRun] = useState<(ExportRunContext & { workspaceId: string }) | null>(null);
 
   // Selection states
@@ -508,8 +509,9 @@ function WorkspacePage() {
     body: string;
     tags: NodeTag[];
   }) => {
-    const posX = noteCenterPosition?.x ?? 0;
-    const posY = noteCenterPosition?.y ?? 0;
+    const center = noteCenterPosition ?? (getCanvasCenterRef.current ? getCanvasCenterRef.current() : null);
+    const posX = center?.x ?? 0;
+    const posY = center?.y ?? 0;
 
     if (activeIsDatabaseWorkspace) {
       const created = await createNoteNode({
@@ -934,7 +936,8 @@ function WorkspacePage() {
           onOpenExport={() => setIsExportOpen(true)}
           onToggleConsole={() => setIsConsoleOpen(!isConsoleOpen)}
           onOpenNoteComposer={() => {
-            setNoteCenterPosition(null);
+            const center = getCanvasCenterRef.current ? getCanvasCenterRef.current() : null;
+            setNoteCenterPosition(center ?? null);
             setIsNoteComposerOpen(true);
           }}
           onSignOut={handleSignOut}
@@ -973,6 +976,7 @@ function WorkspacePage() {
                   setNoteCenterPosition(pos ?? null);
                   setIsNoteComposerOpen(true);
                 }}
+                getViewportCenterRef={getCanvasCenterRef}
               />
               {isInspectorOpen && (
                 <EvidencePanel

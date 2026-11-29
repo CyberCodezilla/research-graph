@@ -113,8 +113,9 @@ export const Route = createFileRoute('/api/edges/$edgeId')({
         }
 
         try {
-          const reviewedBy = membership.userId
-          const reviewedAt = new Date()
+          const isDecided = status === 'accepted' || status === 'rejected'
+          const reviewedBy = isDecided ? membership.userId : null
+          const reviewedAt = isDecided ? new Date() : null
 
           const [updated] = await db
             .update(edges)
@@ -125,6 +126,10 @@ export const Route = createFileRoute('/api/edges/$edgeId')({
             })
             .where(and(eq(edges.id, edgeId), eq(edges.workspaceId, workspaceId)))
             .returning()
+
+          if (!updated) {
+            return jsonError('Edge not found', 404, 'EDGE_NOT_FOUND')
+          }
 
           return Response.json(updated, {
             status: 200,
