@@ -67,6 +67,7 @@ export interface WorkspaceSearchParams {
   page?: PageId;
   workspace?: string;
   experimentId?: string;
+  monitorExperiment?: string;
   preview?: string;
   redirect?: string;
 }
@@ -95,6 +96,8 @@ export const Route = createFileRoute('/')({
       page: rawPage && VALID_PAGES.has(rawPage) ? rawPage : undefined,
       workspace: typeof search.workspace === 'string' ? search.workspace : undefined,
       experimentId: typeof search.experimentId === 'string' ? search.experimentId : undefined,
+      monitorExperiment:
+        typeof search.monitorExperiment === 'string' ? search.monitorExperiment : undefined,
       preview: typeof search.preview === 'string' ? search.preview : undefined,
       redirect: typeof search.redirect === 'string' ? search.redirect : undefined,
     };
@@ -140,6 +143,8 @@ function WorkspacePage() {
 
   // URL-addressable active page and workspace (active id derived directly from search.workspace)
   const currentPage: PageId = search.page ?? 'graph';
+  const currentPageRef = useRef<PageId>(currentPage);
+  currentPageRef.current = currentPage;
   const activeWorkspaceId =
     search.workspace ??
     workspaces.find((workspace) => isDatabaseWorkspaceId(workspace.id))?.id ??
@@ -179,7 +184,12 @@ function WorkspacePage() {
     const target = workspaces.find((w) => w.id === workspaceId);
     if (!target) return;
     navigate({
-      search: (prev) => ({ ...prev, workspace: target.id, experimentId: undefined }),
+      search: (prev) => ({
+        ...prev,
+        workspace: target.id,
+        experimentId: undefined,
+        monitorExperiment: undefined,
+      }),
     });
     showToast(`Switched workspace to ${target.name}`);
   };
@@ -694,8 +704,10 @@ function WorkspacePage() {
             openGate(event.experimentId, event.seq, event.spec);
             setGateRepair(event.repair ?? null);
             setApprovalError(null);
-            approvalOpenedByStreamRef.current = true;
-            setIsApprovalOpen(true);
+            if (currentPageRef.current !== 'agents') {
+              approvalOpenedByStreamRef.current = true;
+              setIsApprovalOpen(true);
+            }
           },
           onApprovalResolved: () => {
             clearGate();
@@ -1015,6 +1027,21 @@ function WorkspacePage() {
             <AgentMonitorPage
               workspaceId={activeWorkspaceId}
               isLive={activeIsDatabaseWorkspace}
+              selectedExperimentId={search.monitorExperiment ?? null}
+              onSelectExperimentId={(nextId) => {
+                navigate({
+                  search: (prev) => ({
+                    ...prev,
+                    monitorExperiment: nextId ?? undefined,
+                  }),
+                });
+              }}
+              onOpenRunExport={(run) => {
+                setExportRun({ ...run, workspaceId: activeWorkspaceId });
+                setIsExportOpen(true);
+              }}
+              onOpenExperiments={() => setCurrentPage('experiments')}
+              onShowToast={showToast}
             />
           )}
 
