@@ -139,6 +139,13 @@ export const Route = createFileRoute('/api/nodes/$nodeId')({
 
         try {
           const updated = await db.transaction(async (tx) => {
+            // Lock the node row to serialize concurrent tag updates and prevent race conditions
+            await tx
+              .select({ id: nodes.id })
+              .from(nodes)
+              .where(and(eq(nodes.id, nodeId), eq(nodes.workspaceId, workspaceId)))
+              .for('update')
+
             let updatedNodeRow = existingNode
 
             const updates: Record<string, unknown> = {}
@@ -170,14 +177,17 @@ export const Route = createFileRoute('/api/nodes/$nodeId')({
                 .where(and(eq(nodeTags.nodeId, nodeId), eq(nodeTags.workspaceId, workspaceId)))
 
               if (normalizedTags.length > 0) {
-                await tx.insert(nodeTags).values(
-                  normalizedTags.map((t) => ({
-                    workspaceId,
-                    nodeId,
-                    label: t.label,
-                    category: t.category,
-                  })),
-                )
+                await tx
+                  .insert(nodeTags)
+                  .values(
+                    normalizedTags.map((t) => ({
+                      workspaceId,
+                      nodeId,
+                      label: t.label,
+                      category: t.category,
+                    })),
+                  )
+                  .onConflictDoNothing()
               }
             }
 

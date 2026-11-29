@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import type { WorkspaceEdge, WorkspaceNode } from '../../data/demoWorkspace';
 import { NODE_CATEGORY_THEMES } from '../canvas/MemoryNode';
 import { resolveEdgeEvidence } from './evidence-view';
@@ -64,6 +64,7 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const inFlightPromiseRef = useRef<Promise<void> | null>(null);
   const [newTagLabel, setNewTagLabel] = useState('');
   const [newTagCategory, setNewTagCategory] = useState<TagCategory>('topic');
 
@@ -86,24 +87,59 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
       setTimeout(() => setSaveError(null), 3000);
       return;
     }
+
+    // Wait for any active in-flight save to resolve first to serialize requests
+    if (inFlightPromiseRef.current) {
+      try {
+        await inFlightPromiseRef.current;
+      } catch {
+        // continue with latest state
+      }
+    }
+
     setIsSavingNote(true);
     setSaveSuccess(false);
     setSaveError(null);
-    try {
-      const tagsToSave = tagsOverride ?? localTags;
-      await onUpdateNote(node.id, {
-        title: noteTitle.trim() || node.title,
-        body: trimmedBody,
-        tags: tagsToSave,
-      });
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2200);
-    } catch (err: any) {
-      setSaveError(err.message || 'Failed to save note');
-      setTimeout(() => setSaveError(null), 3000);
-    } finally {
-      setIsSavingNote(false);
+
+    const executeSave = async () => {
+      try {
+        const tagsToSave = tagsOverride ?? localTags;
+        await onUpdateNote(node.id, {
+          title: noteTitle.trim() || node.title,
+          body: trimmedBody,
+          tags: tagsToSave,
+        });
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2200);
+      } catch (err: any) {
+        setSaveError(err.message || 'Failed to save note');
+        setTimeout(() => setSaveError(null), 3000);
+      } finally {
+        setIsSavingNote(false);
+        inFlightPromiseRef.current = null;
+      }
+    };
+
+    const promise = executeSave();
+    inFlightPromiseRef.current = promise;
+    await promise;
+  };
+
+  const handleInputBlur = (e: React.FocusEvent) => {
+    // If the blur was caused by clicking a button inside the panel (e.g. Save Note, Add Tag, Remove Tag), skip blur save
+    if (e.relatedTarget && (e.relatedTarget as HTMLElement).closest('button')) {
+      return;
     }
+    // Skip if an in-flight save is running
+    if (inFlightPromiseRef.current) return;
+    // Skip if text hasn't changed from saved state
+    if (
+      noteTitle.trim() === (node?.title || '') &&
+      noteBody.trim() === ((node?.data?.body as string) || (node?.data?.text as string) || '')
+    ) {
+      return;
+    }
+    handleSaveNote();
   };
 
   const handleAddTag = async (labelToAdd?: string, catToAdd?: TagCategory) => {
@@ -454,7 +490,7 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
                 type="text"
                 value={noteTitle}
                 onChange={(e) => setNoteTitle(e.target.value)}
-                onBlur={() => handleSaveNote()}
+                onBlur={handleInputBlur}
                 placeholder="Note title..."
                 className="w-full border border-[var(--border-primary)] bg-[var(--bg-primary)] px-2 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-amber-500"
               />
@@ -467,7 +503,7 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
               <textarea
                 value={noteBody}
                 onChange={(e) => setNoteBody(e.target.value)}
-                onBlur={() => handleSaveNote()}
+                onBlur={handleInputBlur}
                 rows={5}
                 placeholder="Write observations..."
                 className="w-full border border-[var(--border-primary)] bg-[var(--bg-primary)] px-2 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-amber-500 resize-y"

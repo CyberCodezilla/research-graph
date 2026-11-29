@@ -7,7 +7,7 @@ Postgres on Neon, accessed through Drizzle. Fifteen tables are on `main`:
 - **agents** — `agent_strategies`, `agent_tasks`
 - **pipeline foundation** — `pipeline_events`, `execution_claims`, `approval_gates`
 
-The executable form is [`src/db/schema.ts`](../src/db/schema.ts), with generated SQL in [`src/db/migrations/`](../src/db/migrations/) (`0000_initial_schema`, `0001_pipeline_foundation`); exports and connection usage are documented in [`src/db/README.md`](../src/db/README.md). If the code and this document disagree, this document wins and the schema is the bug.
+The executable form is [`src/db/schema.ts`](../src/db/schema.ts), with generated SQL in [`src/db/migrations/`](../src/db/migrations/) (`0000_initial_schema`, `0001_pipeline_foundation`, `0002_repair_approval_gates`, `0003_loving_human_fly`); exports and connection usage are documented in [`src/db/README.md`](../src/db/README.md). If the code and this document disagree, this document wins and the schema is the bug.
 
 ## Enums
 
