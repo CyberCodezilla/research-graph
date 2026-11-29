@@ -63,6 +63,7 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
   const [localTags, setLocalTags] = useState<NodeTag[]>(node?.tags || []);
   const [isSavingNote, setIsSavingNote] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [newTagLabel, setNewTagLabel] = useState('');
   const [newTagCategory, setNewTagCategory] = useState<TagCategory>('topic');
 
@@ -79,19 +80,27 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
 
   const handleSaveNote = async (tagsOverride?: NodeTag[]) => {
     if (!node || node.type !== 'note' || !onUpdateNote) return;
+    const trimmedBody = noteBody.trim();
+    if (!trimmedBody) {
+      setSaveError('Note body cannot be empty');
+      setTimeout(() => setSaveError(null), 3000);
+      return;
+    }
     setIsSavingNote(true);
     setSaveSuccess(false);
+    setSaveError(null);
     try {
       const tagsToSave = tagsOverride ?? localTags;
       await onUpdateNote(node.id, {
         title: noteTitle.trim() || node.title,
-        body: noteBody.trim(),
+        body: trimmedBody,
         tags: tagsToSave,
       });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2200);
-    } catch {
-      // error handled by caller toast
+    } catch (err: any) {
+      setSaveError(err.message || 'Failed to save note');
+      setTimeout(() => setSaveError(null), 3000);
     } finally {
       setIsSavingNote(false);
     }
@@ -428,6 +437,11 @@ export const EvidencePanel: React.FC<EvidencePanelProps> = ({
               {saveSuccess && (
                 <span className="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
                   <Check className="h-3 w-3" /> Saved
+                </span>
+              )}
+              {saveError && (
+                <span className="text-[10px] text-red-400 font-bold">
+                  {saveError}
                 </span>
               )}
             </div>

@@ -339,7 +339,9 @@ export const MemoryNode: React.FC<NodeProps> = ({ id, data, selected }) => {
                       t.category === 'topic'
                         ? 'border border-indigo-500/40 bg-indigo-500/20 text-indigo-300'
                         : t.category === 'importance'
-                        ? 'border border-red-500/40 bg-red-500/20 text-red-300 font-bold'
+                        ? ['p0', 'critical', 'high', 'p1'].includes(t.label.toLowerCase())
+                          ? 'border border-red-500/40 bg-red-500/20 text-red-300 font-bold'
+                          : 'border border-amber-500/40 bg-amber-500/20 text-amber-300 font-bold'
                         : 'border border-emerald-500/40 bg-emerald-500/20 text-emerald-300'
                     }`}
                   >
