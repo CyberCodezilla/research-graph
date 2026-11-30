@@ -60,7 +60,7 @@ The comparison view ships in the UI. The what-if branch that creates Run B (`BRA
 
 ### Where the beats stand
 
-The core beats work end to end. The one product capability still unbuilt is automated strategy selection; the remaining deliverables are the deck and the five-minute video.
+The core beats work end to end. The one product capability still unbuilt is automated strategy selection. The deck remains, and issue #30 tracks the final recording; a 3:17 demo cut is committed in `docs/media/researchgraph-demo.mp4`.
 
 | Beat | Backend | UI |
 |---|---|---|

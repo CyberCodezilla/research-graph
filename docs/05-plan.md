@@ -91,7 +91,7 @@ The plan above is intent; this table is what is on `main`. Updated as PRs merge.
 |---|---|---|
 | Automated strategy selection | #26 | Unbuilt. `agent_strategies` and `agent_tasks` exist and the dashboard ranks strategies per extraction run, but nothing chooses a strategy automatically; `pickStrategy` does not exist. Issue #26 is the retry/repair loop, which is built (#65) — not selection. |
 | Deck | #29 | Remaining deliverable. |
-| Five-minute video | #30 | Remaining deliverable. |
+| Final recording | #30 | Issue open. A 3:17 demo cut (9.6 MB) is committed at `docs/media/researchgraph-demo.mp4` and linked from the README. |
 | Seed issue closure | #8 | Built in #70; `pnpm seed` and `pnpm seed:compare` exist. The issue remains open administratively. |
 
 Production is live at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`); configuration and the environment-variable list are in [11-deploy](./11-deploy.md).

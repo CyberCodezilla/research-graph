@@ -8,7 +8,7 @@ Drop in a paper. The system extracts what it asserts, cites the passage, plans a
 
 [![The evidence graph with its citation inspector](docs/screenshots/demo/01-graph.png)](docs/media/researchgraph-demo.mp4)
 
-[Watch the five-minute walkthrough](docs/media/researchgraph-demo.mp4) (MP4, 9.6 MB).
+[Watch the demo](docs/media/researchgraph-demo.mp4) (MP4, 3:17, 9.6 MB).
 
 | Public landing | Workspace overview |
 |---|---|
@@ -49,7 +49,7 @@ The workstation renders a live database workspace when a workspace UUID is activ
 
 - Automated strategy selection (`pickStrategy`). `agent_strategies` and `agent_tasks` exist and the dashboard aggregates them. The repair loop and what-if branch are built; neither is strategy selection.
 
-The remaining deliverables are the deck (#29) and the five-minute video (#30).
+The deck (#29) remains, and issue #30 tracks the final recording; the demo cut above is committed in `docs/media/researchgraph-demo.mp4`.
 
 **Deployed**
 

@@ -262,7 +262,8 @@ and `agent_tasks` exist and the dashboard aggregates them, but nothing selects a
 strategy automatically; and model-generated plans — `src/server/planner.ts`
 validates only and never generates, and `HERO_EXPERIMENT_SPEC_RUN_A` remains the
 hand-written demo spec. The remaining open work is the deck (#29) and the
-five-minute video (#30).
+final recording (#30); a 3:17 demo cut is committed at
+`docs/media/researchgraph-demo.mp4`.
 
 The browser behaviour around this layer is built:
 
