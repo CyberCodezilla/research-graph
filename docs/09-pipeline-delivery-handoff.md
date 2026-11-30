@@ -1,19 +1,37 @@
 # Pipeline delivery (#6) — what landed and what it needs
 
-Status: landed in #52 on 25 November. `main` is at `2870a79`. The PRs after
-#52 (#55, #56, #60) touched ingestion accounting, ingest/extract review nits
-and CI; none changed this layer. #65 later added the repair approval gate on
-the same execution claim and wired the repair loop into EXECUTE (#63).
+Status: the SSE delivery layer landed in #52 on 25 November. This is the
+historical handoff for that layer. `main` is now at `c36f242`; later runtime work
+(retry/repair #26, what-if #27, notebook export #28, Run B adoption #62,
+notes/tags/edge review #74, timeline #75) sits on top of it, and the transport
+contract below is still the one production uses. #65 added the repair approval
+gate on the same execution claim and wired the repair loop into EXECUTE (#63).
+
+Production runs at <https://research-graph-sage.vercel.app> (Vercel project
+`research-graph`, team `sahil-64d5`). The latest production deployment is Ready
+and aliased to that URL.
 
 The SSE transport, the cross-request approval write path, the real stage
 provider and the mounted routes are implemented in
-`src/server/pipeline-delivery/`. Both endpoints are live:
+`src/server/pipeline-delivery/`. These endpoints are live:
 
 | Method | Path | File |
 |---|---|---|
 | `GET` | `/api/pipeline/:experimentId` | `src/routes/api/pipeline/$experimentId.ts` |
 | `POST` | `/api/pipeline/:experimentId/approve` | `src/routes/api/pipeline/$experimentId/approve.ts` |
 | `GET` | `/api/runs/:runId/artifacts` | `src/routes/api/runs/$runId/artifacts.ts` |
+| `POST` | `/api/nodes` | `src/routes/api/nodes.ts` |
+| `PATCH` | `/api/nodes/:nodeId` | `src/routes/api/nodes/$nodeId.ts` |
+| `PATCH` | `/api/edges/:edgeId` | `src/routes/api/edges/$edgeId.ts` |
+
+The node and edge routes (#74) are session- and workspace-guarded like the
+pipeline routes and require a same-origin `Origin`. `POST /api/nodes` can only
+create an auditor note; `PATCH /api/nodes/:nodeId` edits a note's title, body or
+tags and refuses any non-note node. `PATCH /api/edges/:edgeId` changes only the
+review `status` and stamps `reviewed_by` / `reviewed_at` on a decision. No route
+creates an edge manually and no route edits edge evidence: a trusted edge still
+comes only from the pipeline, and the database's evidence constraint stands.
+The browser calls these routes through `src/utils/nodeClient.ts`.
 
 The artifact route is authenticated and workspace-scoped like the pipeline
 routes. It returns a manifest (`?artifact=` omitted) or verified bytes
@@ -229,11 +247,25 @@ the full-pipeline `explain_gap` call at 15:47. An immediate re-probe returned
 errors is not established. The full-pipeline run is the passing Gemini
 evidence; no further live provider calls were made.
 
-## What is still missing
+## What landed since, and what remains
 
-- **#7 graph write-back.** Landed: a terminal run becomes result/run nodes plus
-  the `produced` edge through `projectRunToGraph` in `src/server/pipeline.ts`,
-  called by the production stage provider.
+These are no longer open in code: graph write-back (#7) projects a terminal run
+into result/run nodes and the `produced` edge through `projectRunToGraph` in
+`src/server/pipeline.ts`; seed (#8) ships `pnpm seed` and `pnpm seed:compare`;
+deploy (#9) runs the production URL above; retry/repair (#26), what-if (#27),
+notebook export (#28), Run B adoption (#62), the live timeline (#75) and
+notes/tags/edge review (#74) are built. #8 is complete in code and remains open
+only administratively.
+
+Still unbuilt: automated strategy selection (`pickStrategy`) — `agent_strategies`
+and `agent_tasks` exist and the dashboard aggregates them, but nothing selects a
+strategy automatically; and model-generated plans — `src/server/planner.ts`
+validates only and never generates, and `HERO_EXPERIMENT_SPEC_RUN_A` remains the
+hand-written demo spec. The remaining open work is the deck (#29) and the
+five-minute video (#30).
+
+The browser behaviour around this layer is built:
+
 - **Browser client wiring.** `src/utils/pipelineClient.ts` (`subscribeToPipelineStream`
   and `sendPipelineApproval`) has two consumers:
   - `src/routes/index.tsx` / `ApprovalModal.tsx` wire the Console Drawer and modal
@@ -267,12 +299,12 @@ evidence; no further live provider calls were made.
   connection, it does not bring the run back.
 - **Live verification is opt-in, not CI.** The two runs recorded above passed
   on 2026-11-25 against template build `3060b313`, but the files are skipped
-  without credentials and are not part of the main suite. On 28 November
-  `pnpm test` reports 27 `node:test` transport checks, 575 app tests and 93
-  seed tests passed, with 77 opt-in integration tests skipped. Pointing
-  `TEST_DATABASE_URL` at a disposable local Postgres runs 68 of those: Vitest
-  then passed 643 and skipped 9 that need a real Neon branch or live
-  Gemini/Meta/E2B credentials.
+  without credentials and are not part of the main suite. At `c36f242`,
+  `pnpm test` reports 27 `node:test` transport checks, 607 app tests across 49
+  files, and 93 seed tests passing, with 87 opt-in integration tests skipped
+  without external services. Pointing `TEST_DATABASE_URL` at a disposable local
+  Postgres runs the database-backed files; the rest still need a real Neon
+  branch or live Gemini/Meta/E2B credentials.
 - **Live browser E2E (28 November 2026).** Against the migrated Neon branch on
   a local dev server, Google sign-in provisioned a first-use workspace;
   Firecrawl ingested Strobl et al. 2007 (33 chunks, 11 verbatim claims);

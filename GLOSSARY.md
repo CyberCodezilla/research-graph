@@ -24,9 +24,25 @@ _Avoid_: Reference, pointer, citation
 A typed element of the workspace graph. Node types are `claim`, `method`, `dataset`, `result`, `run`, `note` and `source`.
 _Avoid_: Card, item, entry
 
+**Note**:
+An auditor-authored node capturing the researcher's own reasoning, including a relationship that no single quotable passage can support. `note` is a node type; a note is never produced by a model.
+_Avoid_: Comment, annotation, memo
+
 **Edge**:
 A typed relationship between two nodes, carrying the evidence that justifies it. An edge with no evidence cannot be created.
 _Avoid_: Link, connection, relation
+
+**Edge review**:
+The persisted human decision on an edge — `accepted` or `rejected`, recorded with the reviewer and timestamp. Review changes the decision, never the evidence: the locator or run artifact an edge cites is immutable.
+_Avoid_: Moderation, triage, curation
+
+**Tag category**:
+The kind of a node tag: `topic`, `source_type` or `importance`. Tags describe and group nodes; they are not edges and carry no evidence.
+_Avoid_: Label, keyword, badge
+
+**Topic focus**:
+The canvas mode that highlights nodes carrying the selected `topic` tag and dims every other node.
+_Avoid_: Filter, search, highlight
 
 **Evidence**:
 The locator or run artifact that justifies an edge. Evidence is what makes an edge auditable rather than asserted.
@@ -47,7 +63,7 @@ The number our run actually produced. Stored separately from the reported value,
 _Avoid_: Actual, observed, result
 
 **Mode**:
-How faithful a run is to the original: `exact` (same code, data, environment), `adapted` (documented changes, e.g. reduced compute) or `conceptual` (the idea reimplemented on a toy setup). Every run declares one.
+How faithful a run is to the original: `exact` (same code, data, environment), `adapted` (documented changes, e.g. reduced compute) or `conceptual` (the idea reimplemented on a toy setup). Every run declares one; this product only ever produces `adapted`.
 _Avoid_: Fidelity, match type, reproduction level
 
 **Verdict**:
@@ -69,7 +85,7 @@ _Avoid_: Variant, tweak, experiment branch
 ### Agents
 
 **Strategy**:
-A named configuration for one pipeline task — for example an extraction strategy that reads a paper in one pass versus section by section. Strategies are selected, not trained.
+A named configuration for one pipeline task — for example an extraction strategy that reads a paper in one pass versus section by section. Strategies are configured, not trained.
 _Avoid_: Agent, prompt, model
 
 **Task**:
@@ -102,5 +118,5 @@ One persisted, sequenced fact about a pipeline run: `stage.started`, `approval.r
 _Avoid_: Log, message, notification
 
 **Fixture**:
-Recorded demo data the UI renders before it is wired to the database. A fixture is not seed data and never stands in for a measured value.
+Recorded demo data the UI renders when no database workspace is active. A fixture is not seed data and never stands in for a measured value.
 _Avoid_: Mock, sample data, seed

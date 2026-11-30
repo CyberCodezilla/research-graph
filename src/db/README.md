@@ -8,9 +8,9 @@ document wins and the schema is the bug.
 
 | Path | What it is |
 |---|---|
-| `schema.ts` | The 14 app tables, 6 enums, indexes, checks and foreign keys. Stable exports: `workspaces`, `workspaceMembers`, `sources`, `sourceChunks`, `nodes`, `edges`, `experiments`, `runs`, `runArtifacts`, `agentStrategies`, `agentTasks`, `pipelineEvents`, `executionClaims`, `approvalGates`; the enums `nodeType`, `edgeRelation`, `edgeStatus`, `runMode`, `runStatus`, `verdict`; and `*Row` / `New*` types inferred from each table |
+| `schema.ts` | The 15 app tables, 7 enums, indexes, checks and foreign keys. Stable exports: `workspaces`, `workspaceMembers`, `sources`, `sourceChunks`, `nodes`, `edges`, `nodeTags`, `experiments`, `runs`, `runArtifacts`, `agentStrategies`, `agentTasks`, `pipelineEvents`, `executionClaims`, `approvalGates`; the enums `nodeType`, `edgeRelation`, `edgeStatus`, `tagCategory`, `runMode`, `runStatus`, `verdict`; and the `*Row` / `New*` aliases defined at the end of the file |
 | `client.ts` | `getDb()` — lazy, server-only singleton over a Neon WebSocket `Pool`; `closeDb()`; the `Database` type. Import from server code only |
-| `pipeline.ts` | The public pipeline DB API: `appendPipelineEvent`, `replayPipelineEvents`, `claimExecutionStart`, `getExecutionClaim`, `openApprovalGate`, `decideApproval`, `getApprovalGate`, `getExperimentApprovalState`, plus `PipelineDbError` and the result types |
+| `pipeline.ts` | The public pipeline DB API: `appendPipelineEvent`, `replayPipelineEvents`, `claimExecutionStart`, `getExecutionClaim`, `openApprovalGate`, `decideApproval`, `getApprovalGate`, `getExperimentApprovalState`, plus `PipelineDbError`, the error-code and event-type constants, and the result types |
 | `pipeline-events.ts` | Durable ordered append and exclusive-cursor replay |
 | `pipeline-claims.ts` | The one execution-start claim per experiment |
 | `pipeline-approval.ts` | Gate opening and exactly-once decisions |
@@ -59,7 +59,7 @@ land on different instances. Three additive tables carry that state, and
 |---|---|
 | `pipeline_events` | One durable row per `PipelineEvent`. `seq` is monotonic per experiment starting at 1; `(experiment_id, seq)` is unique. The complete frozen event is stored in `event`, and checks prove its embedded `seq`, `experimentId` and `type` agree with the columns |
 | `execution_claims` | Exactly one row per experiment. `claim_id` is the caller's idempotency key; `expires_at` is an observation boundary; `closed_at` / `close_reason` are set when a terminal event is appended |
-| `approval_gates` | One row per execution claim. `gate_seq` is the seq of the persisted `approval.requested` event — the gate identity and the event the approval screen saw are the same fact. `offered_spec` is the exact plan version. A partial unique index allows at most one pending gate per experiment |
+| `approval_gates` | At most one initial gate per execution claim, plus at most one gate per repair parent run. `gate_seq` is the seq of the persisted `approval.requested` event — the gate identity and the event the approval screen saw are the same fact. `offered_spec` is the exact plan version. A partial unique index allows at most one pending gate per experiment |
 
 Workspace isolation is structural, not a query convention: the new tables
 carry `(experiment_id, workspace_id)` (and, for gates, the claim's full scope)
@@ -104,6 +104,20 @@ This layer does not create `runs`, compute a verdict, run a stage, or
 authenticate anyone. `actorId` is recorded exactly as the transport supplies
 it; verification belongs to the route layer.
 
+## Graph tags and edge review
+
+Migration `0003_loving_human_fly` adds the review surface to the graph without
+touching the evidence rule.
+
+| Table / column | Purpose |
+|---|---|
+| `node_tags` | One row per `(node, label)`. `category` is the `tag_category` enum (`topic`, `source_type`, `importance`). `node_tags_node_id_label_unique` makes a label unique per node, and `node_tags_workspace_id_category_idx` supports the workspace/category filter |
+| `edges.reviewed_by`, `edges.reviewed_at` | The authenticated reviewer id and decision time for an edge review; both nullable until the edge is reviewed. They do not replace the evidence columns |
+
+`node_tags` cascades from both `workspaces` and `nodes`. The seed writes neither
+tags nor edge reviews; `POST /api/nodes`, `PATCH /api/nodes/:nodeId` and
+`PATCH /api/edges/:edgeId` own those rows.
+
 ## Commands
 
 ```bash
@@ -130,6 +144,11 @@ ordering: `0001_pipeline_foundation.sql` moves the generated
 keys that reference it, because drizzle-kit emitted it last. The migration had
 not been applied when the lines moved; the snapshot is untouched.
 
+`0003_loving_human_fly` adds `tag_category`, `node_tags`, its
+workspace/category index, and the nullable `edges.reviewed_by` /
+`edges.reviewed_at` columns. It only appends; it does not alter the evidence
+check or any earlier table definition.
+
 ## Scope and ownership
 
 `drizzle.config.ts` sets `schemaFilter: ['public']`. Neon Auth owns the
@@ -145,6 +164,7 @@ Rules the database, not code, enforces:
 - `execution_claims_experiment_unique` — at most one execution-start claim per
   experiment, for the life of the experiment.
 - `approval_gates_one_pending_per_experiment` — at most one outstanding gate.
+- `node_tags_node_id_label_unique` — a node cannot carry the same label twice.
 - `pipeline_events_event_*` and `approval_gates_*_fk` — an event's embedded
   identity must match its columns, a gate's identity must be a persisted event,
   and a gate cannot point at a claim or workspace other than its own.

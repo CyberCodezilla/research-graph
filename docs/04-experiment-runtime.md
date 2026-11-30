@@ -8,11 +8,11 @@ One interface, one adapter, one story.
 |---|---|
 | `ExperimentSpec`, `DatasetRef`, `Criteria`, `ExperimentResult`, `RunEnvironment` | Frozen in `src/shared/types.ts` |
 | `ExperimentRunner` interface | `src/server/runner.ts` |
-| E2B adapter | Built, with pinned-package verification and dataset pre-fetch |
+| E2B adapter | Built (`e2b` 2.64.0) with pinned-package verification and dataset pre-fetch |
 | Deterministic verdict | Built (`src/server/evaluate-verdict.ts`) |
 | `explain_gap` explanation | Built (`src/server/evaluate.ts`, `gemini-4-hydrogen`) |
-| Local Docker path | Built as `Dockerfile.template`; verified by `pnpm verify:hero` |
-| Server-side notebook generation | Successful pipeline runs store an nbformat 4.5 notebook in `run_artifacts` |
+| Local Docker path | Defined by `Dockerfile.template`; verified by `pnpm verify:hero` against a local `researchgraph-python:locked` image |
+| Server-side notebook generation | Successful pipeline runs, including a successful repaired run, store an nbformat 4.5 notebook in `run_artifacts` |
 | What-if branch | Built in `src/server/branch.ts`; EXECUTE adopts the queued Run B (#62) |
 
 ## The contract
@@ -22,7 +22,7 @@ export type ExperimentSpec = {
   claimNodeId: string;
   mode: 'exact' | 'adapted' | 'conceptual';
   language: 'python';
-  image: string;                       // E2B template id
+  image: string;                       // pinned E2B template id; planner requires researchgraph-python:locked
   files: Record<string, string>;       // path → source text
   entrypoint: string;                  // "python main.py"
   datasets: DatasetRef[];
@@ -54,6 +54,7 @@ export type Criteria = {
 
 export type ExperimentResult = {
   exitCode: number;
+  sandboxId?: string | null;           // provider id, persisted on runs.sandbox_id
   stdout: string;
   stderr: string;
   metrics: Record<string, number>;
@@ -77,7 +78,7 @@ export interface ExperimentRunner {
 }
 ```
 
-`network: 'none'` is a literal type, not a boolean. There is no code path that sets it to anything else, so "we forgot to disable networking" is not a bug that can be written.
+`network: 'none'` is a literal type, not a boolean. There is no code path that sets it to anything else, so "we forgot to disable networking" is not a bug that can be written. `validateExperimentSpec` rejects `timeoutSeconds > 120` and `parameters.estimatedRuntimeSeconds >= 60`; the E2B sandbox timeout is `spec.timeoutSeconds * 1000`.
 
 ## What each mode asserts
 
@@ -85,7 +86,7 @@ export interface ExperimentRunner {
 |---|---|---|
 | `exact` | Same code, data, versions, seed as the paper | Never |
 | `adapted` | The paper's method on our own data subset and library versions | Every run |
-| `conceptual` | The idea, reimplemented, on a toy setup | Fallback if the hero dataset disappears |
+| `conceptual` | The idea, reimplemented, on a toy setup | Defined in the contract; no code path produces it |
 
 Every run declares one, the UI shows it next to the verdict, and the notebook header repeats it. A `mismatch` verdict on an `adapted` run says nothing about the paper — it says our adaptation did not land where the paper did. The product must never blur that, because blurring it is the exact failure mode the product exists to catch.
 
@@ -107,6 +108,8 @@ json.dump({"rank_impurity_noise_20": 1, "rank_permutation_noise_20": 29}, open(o
 ```
 
 No `pip install`. No `subprocess`. No network calls — they would fail anyway. The script may import only libraries present in the image: numpy, pandas, scikit-learn, scipy, matplotlib.
+
+On the pinned template the script runs from `/workspace` and receives the spec's parameters as the `RESEARCHGRAPH_PARAMETERS` environment variable, a JSON object. The hero script reads it; a notebook reproduces the same variable before running the script verbatim.
 
 If `metrics.json` is absent or unparseable, the run is `failed` regardless of exit code. A silent success with no metrics is the most dangerous outcome available, so it is treated as a failure.
 
@@ -166,6 +169,8 @@ export class E2BRunner implements ExperimentRunner {
       try {
         proc = await sandbox.commands.run(spec.entrypoint, {
           timeoutMs: spec.timeoutSeconds * 1000,
+          envs: { RESEARCHGRAPH_PARAMETERS: JSON.stringify(spec.parameters) },
+          cwd: '/workspace',
           onStdout,
         });
       } catch (err) {
@@ -183,6 +188,7 @@ export class E2BRunner implements ExperimentRunner {
 
       return {
         exitCode: proc.exitCode,
+        sandboxId: sandbox.sandboxId ?? null,
         stdout: proc.stdout,
         stderr: proc.stderr,
         metrics,
@@ -210,7 +216,7 @@ The shipped adapter (`src/server/runner.ts`) adds four things the sketch omits:
 - **`cpuCount` is not passed to `Sandbox.create`.** The pinned template bakes 1 vCPU / 2048 MB; passing a count asks E2B to resize and fails on a team without resizable templates. The requested values stay in sandbox metadata for audit.
 - **Live sandboxes are tracked and disposed of.** `cancel`/`getActiveSandboxes` let the pipeline's abort or budget signal kill every live sandbox; the runner also kills the sandbox in `finally`, logs a failed kill with the sandbox id, and the pipeline sweeps again when the run settles so a sandbox created during the abort is still disposed. The E2B `timeoutMs` is the final backstop. `runs.sandbox_id` records the sandbox a run reached: successful runs, typed failures (package mismatch, missing or invalid metrics, timeout) and repaired runs all persist it. A provider failure that never created a sandbox leaves the column null.
 
-`readEnvironment` records the real Python version and `pip list`, and reads `/etc/image-digest` if it exists. The published template does not write that file, so `imageDigest` is `unknown` on E2B today; the template id and build id are the durable identity.
+`readEnvironment` records the real Python version and `pip list`, and reads `/etc/image-digest` if it exists. The publish script (`scripts/build-e2b-template.mjs`) does not write that file, so `imageDigest` is `unknown` on E2B today; the template id and build id are the durable identity.
 
 ## The Docker story
 
@@ -231,20 +237,22 @@ docker run --rm --network none --cpus=1 --memory=512m --pids-limit=64 \
   --entrypoint python researchgraph-python:locked main.py
 ```
 
-This is the "runs on a laptop CPU" claim. `Dockerfile.template` is the built image; `pnpm verify:hero` requires a running Docker daemon, fetches the dataset and checks its pinned sha256, runs the container with the flags above, validates `/output/metrics.json` through `evaluateExperiment`, and compares stdout, Python version and installed packages with `HERO_RECORDED_RUN_RESULT`. That recorded run produced `rank_impurity_noise_20 = 4` and `rank_permutation_noise_20 = 11`. The demo itself used E2B.
+This is the "runs on a laptop CPU" claim. `Dockerfile.template` defines the image; `pnpm verify:hero` requires a running Docker daemon and a local `researchgraph-python:locked` image built from it. The check fetches the dataset and checks its pinned sha256, runs the container with the flags above, validates `/output/metrics.json` through `evaluateExperiment`, and compares stdout, Python version and installed packages with `HERO_RECORDED_RUN_RESULT`. That recorded run produced `rank_impurity_noise_20 = 4` and `rank_permutation_noise_20 = 11`. The demo itself used E2B.
 
 ## Notebook export
 
-Production saves the notebook after persisting the verdict for every successful run, including a successful repaired run (each repair candidate is its own `runs` row). `ExportModal.tsx` reads the persisted artifact through `GET /api/runs/:runId/artifacts` when a live run id is supplied, and otherwise builds a demonstration notebook from the fixture in explicit demo mode. The persisted artifact records a specific run's frozen spec and environment.
+Production saves the notebook after persisting the verdict for every successful run, including a successful repaired run (each executed repair candidate is its own `runs` row). A notebook write failure is logged and does not turn a measured success into a failed run; the `runs` row remains authoritative. `ExportModal.tsx` reads the persisted artifact through `GET /api/runs/:runId/artifacts` when a live run id is supplied, and otherwise builds a demonstration notebook from the fixture in explicit demo mode. The persisted artifact records a specific run's frozen spec and environment.
 
-`runArtifacts(kind='notebook')` is an nbformat v4 document built from the frozen spec, not from a model call. Cells:
+The `run_artifacts` row of kind `notebook` is an nbformat 4.5 document built by `buildNotebookArtifact` from the frozen spec and the run's measured environment, not from a model call. Cells:
 
-1. **Markdown** — paper title, DOI, the claim verbatim, the mode, the verdict, and the reported value. This is the reproducibility record.
-2. **Code** — `pip install` of the pinned versions from `environment.packages`.
-3. **Code** — dataset download and sha256 verification.
-4. **Code** — the generated experiment script, verbatim.
-5. **Code** — read and display `metrics.json`.
-6. **Markdown** — the criteria, and what pass/fail means.
+1. **Markdown** — paper title, DOI, the claim verbatim, the mode, the experiment template label when one applies, the verdict and its explanation, and the reported value. This is the reproducibility record.
+2. **Code** — `pip install` of the pinned versions from `environment.packages`. The cell is omitted when the environment reports no packages at all; a non-empty package list with no usable version is an error, because the notebook could not be reproduced.
+3. **Code** — dataset download and sha256 verification, with the same host allowlist and SSRF checks as the app-side fetcher.
+4. **Code**, one per auxiliary file — writes the file to disk before the entrypoint runs.
+5. **Code** — `RESEARCHGRAPH_PARAMETERS` derived from the frozen spec, the same value the runner passes.
+6. **Code** — the experiment script, verbatim.
+7. **Code** — read and display `metrics.json`.
+8. **Markdown** — the criteria, and what pass/fail means.
 
 Because the notebook is generated from the same spec the sandbox ran, "open in Colab and it runs" is a claim we can make honestly. Any drift between the notebook and the run would be a bug in one function, not a maintenance problem.
 
@@ -267,16 +275,18 @@ The route proves the signed-in actor and workspace membership before returning a
 | Metric present but wrong | criteria evaluation | `succeeded` | `mismatch` |
 | Criterion references an absent metric | criteria evaluation | `succeeded` | `inconclusive` |
 | Timeout | sandbox kill at `timeoutSeconds` | `timeout` | `failed` |
-| Dataset hash changed | `fetchDataset` throws | `failed` (not started) | `failed` |
-| Dataset host not allowed, or a private/loopback address | `validateDatasetUrl` | `failed` (not started) | `failed` |
-| Dataset larger than 50 MB | size cap while streaming | `failed` (not started) | `failed` |
-| Sandbox path is absolute or escapes the workspace | `sanitizeSandboxPath` | `failed` (not started) | `failed` |
+| Dataset hash changed | `fetchDataset` throws before the sandbox starts | `failed` | `failed` |
+| Dataset host not allowed, or a private/loopback address | `validateDatasetUrl` during PLAN_EXPERIMENT | no run | — |
+| Dataset larger than 50 MB | size cap while streaming, before the sandbox starts | `failed` | `failed` |
+| Sandbox path is absolute or escapes the workspace | planner validation during PLAN_EXPERIMENT | no run | — |
 | Pinned package missing or wrong version | environment verification after the run | `failed` | `failed` |
-| 240 s stream budget expires while a run is active | transport signal | `timeout` | `failed` |
+| 240 s stream budget expires while a run is active | transport signal | `timeout` | not computed (the run is aborted before EVALUATE) |
 
-Which of these enter the bounded repair loop is deliberate. A non-zero exit, a
-missing or invalid `metrics.json`, and a sandbox timeout are script-caused:
-`isRepairableRunnerFailure` routes them to `REPAIR_SCRIPT`, and each executed
-candidate is its own `runs` row. A pinned-package mismatch and an untyped
-runner/provider failure are not: rewriting the script cannot fix an environment
-or an SDK outage, so the pipeline stops instead of burning both attempts.
+Which of these enter the bounded repair loop is deliberate. A non-zero exit is
+script-caused and EXECUTE repairs it directly. A missing or invalid
+`metrics.json` and a sandbox timeout are typed runner failures that
+`isRepairableRunnerFailure` accepts. Every executed candidate is its own `runs`
+row. A pinned-package mismatch, a dataset fetch/hash failure, a planner
+rejection and an untyped runner/provider failure are not repairable: rewriting
+the script cannot fix an environment, an upstream dataset, an invalid spec or
+an SDK outage, so the pipeline stops instead of burning both attempts.

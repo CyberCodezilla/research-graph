@@ -10,7 +10,7 @@
                 │ HTTPS
 ┌───────────────▼────────────────────────────────────────────────┐
 │ Vercel — TanStack Start 1.169.x                                │
-│   server functions ........ CRUD: sources, nodes, edges, runs  │
+│   routes ................. landing, workspace, guarded /api/*  │
 │   GET /api/pipeline/:id ... SSE: runs the pipeline, streams    │
 │   POST /api/pipeline/:id/approve ... writes approval state     │
 └──┬──────────┬─────────────┬──────────────┬─────────────────────┘
@@ -35,18 +35,37 @@
 
 Everything left of E2B is trusted. The sandbox is not.
 
-Generated Python never runs in the application process, never receives the database URL, the Gemini key, the Firecrawl key or any filesystem path from the host. It receives exactly two things: a set of files we wrote, and a set of datasets we fetched and hashed ourselves. Networking is off at execution time, so a prompt-injected script cannot exfiltrate anything even if it tries.
+Generated Python never runs in the application process, never receives the database URL, the Gemini key, the optional Meta API key, the Firecrawl key, the E2B key or any filesystem path from the host. It receives exactly two things: a set of files we wrote, and a set of datasets we fetched and hashed ourselves. Networking is off at execution time, so a prompt-injected script cannot exfiltrate anything even if it tries.
 
 Dataset bytes are fetched by the **application**, hashed, then uploaded into the sandbox. This is why execution can be network-free without losing the ability to download data — and it means the hash recorded in the run environment is the hash of the bytes that were actually used.
 
-The diagram is the target shape. The routes under `src/routes/api` are the two pipeline endpoints, the auth proxy, guarded `/api/graph`, `/api/workspaces`, `/api/strategies`, run-artifact reads, and workspace experiment/source reads added for live creation; node and edge mutations are scoped to `POST /api/nodes` (creating auditor note nodes with tags), `PATCH /api/nodes/:nodeId` (updating note body/title and replacing tag sets), and `PATCH /api/edges/:edgeId` (updating edge review status with auditor metadata) — no route permits manual edge creation or editing of edge evidence. The browser opens the pipeline stream and posts gate decisions when an experiment ID is active, reads the graph and strategy routes for a database workspace, and downloads a terminal run's persisted notebook and artifacts through `/api/runs/:runId/artifacts`. There are still no general CRUD server functions for pipeline runs or unverified graph structures.
+The diagram is the deployed shape. The production provider runs the eight stages end to end, `projectRunToGraph` (#7) writes every terminal run into the graph, and the browser's data, pipeline and mutation calls go only to these routes:
+
+| Route | Method | What it does |
+|---|---|---|
+| `/api/auth/$` | any | same-origin proxy to Neon Auth |
+| `/api/workspaces` | `GET` | the signed-in user's workspaces; creates the personal owner workspace on first visit |
+| `/api/graph` | `GET` | workspace-scoped nodes (with tags), evidenced edges and run evidence |
+| `/api/strategies` | `GET` | workspace-scoped `agent_tasks` rows for the dashboard |
+| `/api/experiments` | `GET`, `POST` | stored specs, runs, metrics and verdicts; `POST` creates an experiment from the one supported template and runs nothing |
+| `/api/sources` | `GET`, `POST` | persisted sources and chunks; `POST` performs real ingestion |
+| `/api/nodes` | `POST` | creates an auditor note node, optionally with tags |
+| `/api/nodes/:nodeId` | `PATCH` | updates a note's title or body and replaces its tag set |
+| `/api/edges/:edgeId` | `PATCH` | records review status and auditor metadata; it cannot change the relation or evidence |
+| `/api/pipeline/:experimentId` | `GET` | the SSE pipeline stream |
+| `/api/pipeline/:experimentId/approve` | `POST` | one gate decision |
+| `/api/runs/:runId/artifacts` | `GET` | a terminal run's artifact manifest, or `?artifact=` for verified bytes |
+
+The only server functions are the two auth-session lookups in `src/server/auth.ts` used by route loaders for sign-in routing; they expose no workspace data. No route permits manual edge creation or editing of edge evidence, and there is no general CRUD for pipeline runs or for unverified graph structures.
+
+The browser UI is a client-only presentation layer. `/` is a public landing page for signed-out visitors and the workspace overview for signed-in visitors; `/sign-in` and `/sign-up` remain reachable, and a signed-out visitor who asks for a workspace page is redirected to sign-in. The `src/components/ui/*` primitives and `src/components/dither-kit/*` charts from the #79 editorial refit are presentation only and change nothing about the trust boundary. Notes and tags, persisted edge review (#74), and the live per-experiment timeline with inline approval and replay in Agent Monitor (#75) are built against the routes above.
 
 ## Request lifecycle
 
 A pipeline run is one long-lived HTTP response.
 
 1. `GET /api/pipeline/:experimentId` opens an SSE stream and starts the pipeline.
-2. Each step writes a row (`agent_tasks`) and emits an event. Events are also persisted, so a reconnect can replay.
+2. Each model-backed step writes one `agent_tasks` row and emits an event; deterministic steps emit events only. Events are also persisted, so a reconnect can replay.
 3. At the approval gate the stream emits `approval.requested` and the handler begins polling `experiments.approval_state` every 500 ms.
 4. The browser shows the approval screen and `POST`s to `/api/pipeline/:id/approve`, which writes exactly one decision (the gate row, the resolved event and `experiments.approval_state`) and never runs a stage.
 5. The stream resumes when the row changes.
@@ -62,7 +81,7 @@ The delivery layer is in `src/server/pipeline-delivery/`. It owns the stream, th
 |---|---|
 | `PLAN_EXPERIMENT` | Loads `experiments.spec` and runs `validateExperimentSpec`. It validates the stored plan; it does not generate one. An invalid stored plan fails before a gate opens. |
 | `AWAIT_APPROVAL` | The gate is a row (`approval_gates`) bound to the `approval.requested` seq, the claim and the experiment. The POST commits a decision in its own transaction; the stream replays it with its real seq. |
-| `EXECUTE` | Writes the `runs` row with the approved, frozen spec, then calls the real `E2BRunner`. The measured result updates the row and becomes `run.succeeded` / `run.failed`. |
+| `EXECUTE` | Creates an attempt-1 `runs` row with the approved, frozen spec — or adopts the queued attempt-1 row a what-if branch created — then calls the real `E2BRunner`. The measured result updates the row and becomes `run.succeeded` / `run.failed`. |
 | `EVALUATE` | `evaluateExperiment` computes the verdict first; `explain_gap` on `gemini-4-hydrogen` only writes the explanation. The verdict and checks are persisted and emitted as `verdict.computed`. |
 
 It deliberately does **not** run `INGEST_SOURCE`, `EXTRACT_CLAIMS` or `PROPOSE_EDGES` in this request; those stages produced the graph and the experiment row before it. The graph write-back **is** landed: `projectRunToGraph` in `src/server/pipeline.ts` (#7) is called on every terminal run and writes the run/result nodes and their `produced` edge. The durable run row and event log are the record this layer owns.
@@ -89,9 +108,9 @@ A heartbeat comment is written every 15 seconds so intermediaries do not drop an
 | runner | `src/server/runner.ts` | `run(spec) → result` against E2B, pinned-package verification, dataset hashing | expose host credentials to the sandbox |
 | evaluate | `src/server/evaluate.ts`, `evaluate-verdict.ts` | deterministic predicate evaluation; model writes only the explanation | let the model decide the verdict |
 | branch | `src/server/branch.ts` | clone a spec, change one parameter, link lineage; the same module owns the bounded repair chain | mutate the parent run |
-| UI | `src/routes/index.tsx`, `src/components/` | canvas, evidence, approval, comparison, dashboard | be mistaken for a live database client |
+| UI | `src/routes/index.tsx`, `src/routes/sign-in.tsx`, `src/routes/sign-up.tsx`, `src/components/` | landing page, workspace shell, canvas, evidence, notes and tags, edge review, approval, live timeline, comparison, dashboard | be mistaken for a live database client |
 
-The UI is driven by `fixtures/workspace.json` and `fixtures/hero-spec.ts` when no database workspace UUID is active, with `GET /api/graph` reading workspace-scoped graph rows from Postgres, `/sign-in` and `/sign-up` backed by Neon Auth, and `src/utils/pipelineClient.ts` providing the browser SSE/approval client for both the `Experiments` console/modal (`?experimentId=`) and `Agent Monitor`'s per-experiment timeline, inline approval, and replay (`?page=agents&monitorExperiment=`).
+The UI is driven by `fixtures/workspace.json` and `fixtures/hero-spec.ts` when no database workspace UUID is active. For a database workspace, `GET /api/graph` reads workspace-scoped graph rows (including tags and persisted edge review) from Postgres, `/sign-in` and `/sign-up` are backed by Neon Auth, `src/utils/nodeClient.ts` writes notes, tag sets and edge review, and `src/utils/pipelineClient.ts` provides the browser SSE/approval client for both the `Experiments` console/modal (`?experimentId=`) and `Agent Monitor`'s per-experiment timeline, inline approval, and replay (`?page=agents&monitorExperiment=`). Signed-out visitors to `/` see the public landing page instead of the workspace shell.
 
 The offline fixture parses its nodes and edges against the shared graph contracts before rendering. Its tests verify PDF hashes, byte counts, and verbatim chunk locations against the checked-in papers. In either workspace, the edge inspector shows the cited source and page for text evidence, or identifies the run for run evidence.
 
@@ -99,7 +118,9 @@ The offline fixture parses its nodes and edges against the shared graph contract
 
 Vercel via Nitro's preset (`nitro()` plugin, `vercel deploy`). TanStack Start has no Vercel-specific preset; the documented path is Nitro's. Node 26 LTS (`26.x`), ESM only — AI SDK 7 requires both. Vercel exposes only major versions, so `engines.node` stays `26.x`; `.nvmrc` and `.node-version` pin the latest 26 patch (26.13.1) for local work.
 
-`vercel.json` is committed (`buildCommand: pnpm build`, `installCommand: pnpm install`). Nitro's Vercel config sets a 300 s function duration, which is the Hobby ceiling and leaves room under the 240 s SSE budget for the terminal append. Environment variables, the seed/migration sequence and the remaining deploy prerequisites are in [11-deploy](./11-deploy.md). Production is live at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`; #9 closed), which meets the deployed-link success criterion in [the scope](./00-scope.md). The recorded workspace for the demo path remains the local fixture; the deployed database is the live E2E workspace, not a `pnpm seed` replay.
+`vercel.json` is committed (`buildCommand: pnpm build`, `installCommand: pnpm install`). Nitro's Vercel config sets a 300 s function duration, which is the Hobby ceiling and leaves room under the 240 s SSE budget for the terminal append. Environment variables and the seed/migration sequence are in [11-deploy](./11-deploy.md). Production is live and current at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`; #9 closed), which meets the deployed-link success criterion in [the scope](./00-scope.md). The recorded workspace for the demo path remains the local fixture; the deployed database is the live E2E workspace, not a `pnpm seed` replay.
+
+Operator setup for a new environment is: a Neon branch with the committed migrations applied and at least one workspace the signed-in user belongs to (the first `/api/workspaces` call creates one), the E2B template published in the same E2B team as `E2B_API_KEY`, and the variables in [`.env.example`](../.env.example) set for Production and Preview.
 
 Pin `@tanstack/react-start` at **≥ 1.168.60**; `main` is on 1.169.7. Anything from 1.143.12 to 1.168.59 carries CVE-2026-102989, a critical reflected XSS in server-function response handling. Never scaffold from an older lockfile.
 

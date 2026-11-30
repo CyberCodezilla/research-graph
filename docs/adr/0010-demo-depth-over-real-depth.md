@@ -13,3 +13,7 @@ The submission is a five-minute recording, and the problem statement's rubric wa
 ## Update — 25 November 2026
 
 The depth distribution is inverted from the intent so far. The reproduction loop's server side (ingest, extract, plan validation, execute, evaluate) is the deepest work on `main`; the thin tier is thinner than planned: the dashboard, what-if and learning surfaces are fixtures, and failure recovery is unbuilt. The honest position for the recording is that the loop works at the module level and the UI demonstrates the intended experience; do not claim the thin features are live.
+
+## Update — 30 November 2026
+
+The thin tier has caught up unevenly. The reproduction loop runs end to end through the production pipeline provider, and `projectRunToGraph` writes the graph back on every terminal run. What-if branches (#27), the retry/repair loop (#26) and notebook export (#28) are built, so the earlier statements that what-if was a fixture and failure recovery was unbuilt no longer describe `main`. The strategy dashboard aggregates real `agent_tasks` rows when a database workspace is active and falls back to the seeded fixture otherwise. Automated strategy selection is still unbuilt, and no model-generated plan exists: `planner.ts` validates the hand-written spec. The recording should still avoid claiming automatic strategy selection or a model-chosen experiment design.

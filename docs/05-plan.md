@@ -59,8 +59,21 @@ The plan above is intent; this table is what is on `main`. Updated as PRs merge.
 | 25 Nov | Guard against `NaN` embedding token usage from the AI SDK | [#55](https://github.com/ivory-26/research-graph/pull/55) |
 | 25 Nov | Review nits from #44–#49, including workspace isolation in `storeEdges` | [#56](https://github.com/ivory-26/research-graph/pull/56) |
 | 25 Nov | Review pull requests from the approved fork without executing fork code | [#60](https://github.com/ivory-26/research-graph/pull/60) |
+| 25 Nov | Completed extraction strategies (`single_pass`, `sectioned`, `table_first`), workspace pipeline and #13 contracts | [#61](https://github.com/ivory-26/research-graph/pull/61) |
+| 27 Nov | EXECUTE adopts the queued what-if child Run B, keeping its run id and lineage | [#62](https://github.com/ivory-26/research-graph/pull/62) |
+| 27 Nov | Retry/repair loop wired into EXECUTE (#26) | [#65](https://github.com/ivory-26/research-graph/pull/65) |
+| 27 Nov | What-if branch with a one-parameter diff and `parentRunId` lineage (#27) | [#66](https://github.com/ivory-26/research-graph/pull/66) |
+| 27 Nov | Server-side notebook export persisted in `run_artifacts` (#28) | [#67](https://github.com/ivory-26/research-graph/pull/67) |
+| 27 Nov | Graph write-back: `projectRunToGraph` projects terminal runs into the graph (#7) | [#69](https://github.com/ivory-26/research-graph/pull/69) |
+| 27 Nov | Seed rebuilds the recorded workspace through production workflows (#8) | [#70](https://github.com/ivory-26/research-graph/pull/70) |
+| 28 Nov | Optional Meta `muse-spark-1.3-contributor` text provider (ADR 0014) | [#71](https://github.com/ivory-26/research-graph/pull/71) |
+| 28 Nov | Workspace evidence, extraction-run attribution and strategy metrics | [#72](https://github.com/ivory-26/research-graph/pull/72) |
+| 28 Nov | Pre-deploy live-workflow fixes: ingestion attribution, sandbox ids on failures, template labels | [#73](https://github.com/ivory-26/research-graph/pull/73) |
+| 29 Nov | Live per-experiment pipeline timeline with inline approval and replay (#75) | [#76](https://github.com/ivory-26/research-graph/pull/76) |
+| 29 Nov | Auditor note nodes, tag categories and persisted edge review (#74) | [#77](https://github.com/ivory-26/research-graph/pull/77) |
+| 30 Nov | Editorial UI overhaul, UI primitives and public landing page | [#79](https://github.com/ivory-26/research-graph/pull/79) |
 
-#33 is transport only and #37 is the persistence layer. #52 mounts them: `GET /api/pipeline/:experimentId`, the route adapters, #4 authorization at the route boundary, the approval write path wired to the verified actor, and the database-backed approval read. What #52 deliberately does not do is #7's graph write-back.
+#33 is transport only and #37 is the persistence layer. #52 mounts them: `GET /api/pipeline/:experimentId`, the route adapters, #4 authorization at the route boundary, the approval write path wired to the verified actor, and the database-backed approval read. What #52 deliberately did not do was #7's graph write-back; #69 landed that later, and `projectRunToGraph` now runs on every terminal run.
 
 ### Added after 25 November (PR #68)
 
@@ -72,14 +85,18 @@ The plan above is intent; this table is what is on `main`. Updated as PRs merge.
 | Fixture run comparison | #21 | `src/components/panels/ComparisonView.tsx` shows the changed importance method and signed rank delta. |
 | Guarded strategy dashboard data | Related to #22 | `src/routes/api/strategies.ts` reads workspace tasks, and `src/utils/strategyClient.ts` aggregates them per `(run, task_kind, strategy_id)` for the dashboard. Extraction and edge calls write a stable `input_ref.extractionRunId`; rows without one remain in the unattributed bucket. |
 
-### Not on `main` on 28 November
+### Remaining
 
-| Gap | Owner issue | Blocks |
+| Gap | Owner issue | Status |
 |---|---|---|
-| Production deploy drift | #9 | #9 is closed and production is live at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`); the remaining work is redeploying `main` after the last merge. Configuration and the environment-variable list are in [11-deploy](./11-deploy.md) |
-| Strategy selection | #26 | automated selection remains unbuilt; the repair loop and what-if branch are built as modules, and EXECUTE adoption of Run B is #62 |
+| Automated strategy selection | #26 | Unbuilt. `agent_strategies` and `agent_tasks` exist and the dashboard ranks strategies per extraction run, but nothing chooses a strategy automatically; `pickStrategy` does not exist. Issue #26 is the retry/repair loop, which is built (#65) — not selection. |
+| Deck | #29 | Remaining deliverable. |
+| Five-minute video | #30 | Remaining deliverable. |
+| Seed issue closure | #8 | Built in #70; `pnpm seed` and `pnpm seed:compare` exist. The issue remains open administratively. |
 
-On 28 November, `pnpm typecheck`, `pnpm db:check`, `pnpm build` and a `VERCEL=1 pnpm build` passed. The default `pnpm test` run passed 27 transport checks, 575 app tests and 93 seed tests. It skipped 77 opt-in integration tests; with a disposable local Postgres (`TEST_DATABASE_URL`), 68 of those ran and Vitest passed 643 tests, leaving 9 that need a real Neon branch or live Gemini/Meta/E2B credentials.
+Production is live at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`); configuration and the environment-variable list are in [11-deploy](./11-deploy.md).
+
+`pnpm typecheck`, `pnpm lint` and `pnpm test` pass on `main`. The default `pnpm test` run passes 27 transport checks, 607 app tests across 49 files, and 93 seed tests. It skips 87 opt-in integration tests that need a disposable Postgres, a real Neon branch, or live Gemini/Meta/E2B credentials.
 
 ## Workstreams
 
@@ -92,7 +109,7 @@ Not assigned to people — assign on the day, by who is free. The seams are chos
 | C. Runtime | `PLAN_EXPERIMENT`, `EXECUTE`, `EVALUATE`, notebook export | writes `experiments`, `runs`, `run_artifacts` |
 | D. Demo | seed script, video, deck, deploy | reads everything |
 
-The integration seam — the point where four streams collide — is the write path from a completed run to its `result` node and `produced` edge. It is `projectRunToGraph` in `src/server/pipeline.ts` (#7, ivory-26), called by the production stage provider on every terminal run.
+The integration seam — the point where four streams collide — is the write path from a completed run to its `result` node and `produced` edge. It is landed: `projectRunToGraph` in `src/server/pipeline.ts` (#7, #69, ivory-26) is called by the production stage provider on every terminal run.
 
 ## The seed script
 
@@ -118,7 +135,7 @@ Five minutes, one take per section, assembled. Sections are recorded separately 
 
 The failure beat is recorded on day 6 or 7 from a **real** error encountered during development, not staged. If no real failure has occurred by day 7, that is itself a finding worth saying out loud in the deck.
 
-Two beats depend on unbuilt work. The plan is the hand-written `HERO_EXPERIMENT_SPEC_RUN_A`, not a model-generated script; the what-if comparison is rendered from the fixture. Either build them or say on camera what they are.
+Two things in the recording are not generated end to end. The plan is the hand-written `HERO_EXPERIMENT_SPEC_RUN_A`; the planner validates a spec but does not generate one. The what-if branch and its execution are built (#66, #62), but the comparison view still reads the recorded fixture rather than the Run A and Run B rows. Say on camera what each is.
 
 ## Rules
 

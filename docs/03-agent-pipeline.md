@@ -1,6 +1,6 @@
 # Agent pipeline
 
-Eight stages, fixed order. Each stage is one recorded task. The model makes judgements at each stage; the code decides which stage runs next.
+Eight stages, fixed order. Every model-backed step records one `agent_tasks` row per physical attempt — a multi-pass extraction records one per pass. `INGEST_SOURCE` makes embedding calls but no generative text call; `PLAN_EXPERIMENT` currently makes no model call; `EXECUTE` makes no text call on its main path, though the repair loop it can enter does; the deterministic part of `EVALUATE` makes none. The code decides which stage runs next.
 
 ```
 INGEST_SOURCE → EXTRACT_CLAIMS → PROPOSE_EDGES → PLAN_EXPERIMENT
@@ -9,28 +9,36 @@ INGEST_SOURCE → EXTRACT_CLAIMS → PROPOSE_EDGES → PLAN_EXPERIMENT
 
 `AWAIT_APPROVAL` is the only stage that waits on a human. `BRANCH_WHAT_IF` starts a second pass from `PLAN_EXPERIMENT`.
 
+`INGEST_SOURCE`, `EXTRACT_CLAIMS` and `PROPOSE_EDGES` run when a source is ingested, through `ingestSourceToGraphForWorkspace` (`src/server/extract/pipeline.ts`), before an experiment row exists. The experiment event stream re-runs only `PLAN_EXPERIMENT`, `EXECUTE` and `EVALUATE` on the stored plan; it does not replay the graph-building stages.
+
 ## What exists on `main`
 
 | Stage | Module | State |
 |---|---|---|
 | `INGEST_SOURCE` | `src/server/ingest/`, `firecrawl.ts` | Built: reading order, chunking, embeddings, pgvector store, web/repo ingestion |
-| `EXTRACT_CLAIMS` | `src/server/extract/claims.ts` | Built for `single_pass` only; `sectioned` and `table_first` throw |
+| `EXTRACT_CLAIMS` | `src/server/extract/claims.ts` | Built: `single_pass`, `sectioned` and `table_first`, each pass quote-validated |
 | `PROPOSE_EDGES` | `src/server/extract/edges.ts` | Built: evidence validation and workspace-scoped storage |
-| `PLAN_EXPERIMENT` | `src/server/planner.ts` | Validation only. There is no model-generated plan yet |
+| `PLAN_EXPERIMENT` | `src/server/planner.ts` | Validation only; no model-generated plan. The hero spec is hand-written |
 | `AWAIT_APPROVAL` | `src/server/pipeline-delivery/`, `src/db/pipeline-*` | Built: durable gate, same-origin POST, verified actor |
-| `EXECUTE` | `src/server/runner.ts` | Built: real E2B runner with pinned-package verification |
+| `EXECUTE` | `src/server/runner.ts` | Built: real E2B runner with pinned-package verification; terminal runs are projected onto the graph (#7) |
 | `EVALUATE` | `src/server/evaluate.ts`, `evaluate-verdict.ts` | Built: deterministic verdict, then `explain_gap` |
 | `BRANCH_WHAT_IF` | `src/server/branch.ts` | Built; EXECUTE adopts the queued Run B (#62) |
 | repair loop (`REPAIR_SCRIPT`) | `src/server/branch.ts` | Built; wired into EXECUTE after a failed run |
-| strategy selection | — | Not built; `agent_strategies` exists but nothing picks a strategy |
+| strategy selection | — | Not built; `agent_strategies` exists but nothing picks a strategy (`pickStrategy` does not exist) |
 
-The rest of this document is the contract each stage is held to, whether or not the stage exists yet.
+The rest of this document is the contract each stage is held to, and the gaps where it is not yet met.
+
+Three behaviours sit outside the stage count and are deliberately not stages:
+
+- `projectRunToGraph` (`src/server/pipeline.ts`, #7) writes the `run` and `result` nodes and the `produced` edge for every terminal run, inside `EXECUTE` and on abort paths. It is a durable row write, not a model call.
+- Auditor note nodes, node tags (`topic`, `source_type`, `importance`) with topic focus, and persisted edge review (`reviewed_by`, `reviewed_at`) are user actions through `POST /api/nodes`, `PATCH /api/nodes/:nodeId` and `PATCH /api/edges/:edgeId` (#74/#77). No model produces them, and no route edits an edge's evidence.
+- The Agent Monitor's live per-experiment timeline with inline approval and replay (#75) is UI over the durable pipeline events. It adds no stage and records no new model call.
 
 ## Stage contracts
 
 ### INGEST_SOURCE
 
-Deterministic. No model call.
+Deterministic apart from embedding calls; no generative model call.
 
 - PDF → text with `unpdf`, reconstructing reading order from text-item coordinates.
 - Split into ~800-token chunks with 15% overlap; record `page`, `charStart`, `charEnd`.
@@ -62,12 +70,14 @@ const ExtractionResult = z.object({
 });
 ```
 
-**Validation that rejects rather than repairs.** For every claim, `quote` is normalised (whitespace collapsed, unicode quotes folded) and searched for in the referenced chunk. Normalisation deliberately does **not** fold en/em dashes to hyphens or ignore case: a hyphen where the source has an em-dash is not a verbatim quote. A claim whose quote is absent is dropped and counted as a rejected task; when every claim is rejected, the `agent_tasks` row is updated to `rejected`. No fuzzy matching, no "close enough" — a claim with an unverifiable quote is exactly the artifact the product exists to prevent.
+**Validation that rejects rather than repairs.** For every claim, `quote` is normalised (whitespace collapsed, unicode quotes folded) and searched for in the referenced chunk. Normalisation deliberately does **not** fold en/em dashes to hyphens or ignore case: a hyphen where the source has an em-dash is not a verbatim quote. A claim whose quote is absent is dropped and recorded as rejected; when every claim is rejected, the `agent_tasks` row is updated to `rejected`. No fuzzy matching, no "close enough" — a claim with an unverifiable quote is exactly the artifact the product exists to prevent.
 
-Strategies for this stage. Only the first is implemented on `main`; requesting another throws rather than silently falling back:
-- `single_pass` — first 30,000 characters, one call. **Built.**
-- `sectioned` — Methods/Results sections located by heading, one call each. Not built.
-- `table_first` — one call for tables, one for the rest. Not built.
+Strategies for this stage. All three are implemented in `src/server/extract/claims.ts`; an unknown name throws rather than silently falling back:
+- `single_pass` — one sequential call over the chunk list, capped at 30,000 characters.
+- `sectioned` — locates Methods and Results headings across the ordered chunks and makes one sequential call per section found, each capped at 30,000 characters. If only one heading is found, a `complement_fallback` pass covers the remaining chunks; if neither is found, the document is split into two balanced sequential halves (`section_part_1`, `section_part_2`). Structured-abstract sub-labels such as `Results:` do not count as body headings.
+- `table_first` — detects table-bearing chunks (a `Table N` caption, Markdown pipe tables, tab-separated rows, or dense numeric column lines), makes a `tables` call first and a `body` call over the remaining prose second.
+
+Pass results are merged: claims are deduplicated by normalised quote, datasets and methods by lowercase name, and code URLs exactly. The passes are sequential, never parallel.
 
 ### PROPOSE_EDGES
 
@@ -89,19 +99,21 @@ Same verbatim-quote validation, plus: the cited chunk must resolve to a workspac
 
 ### PLAN_EXPERIMENT
 
-**Status on `main`: validation only.** There is no model call that generates an `ExperimentSpec`. The hero spec in `fixtures/hero-spec.ts` is hand-written, and `validateExperimentSpec` checks the stored plan before a gate opens. The generate-then-reprompt loop described below is the target, not current behaviour.
+**Status on `main`: validation only.** There is no model call that generates an `ExperimentSpec`, and `PLAN_EXPERIMENT` writes no `agent_tasks` row. The hero spec in `fixtures/hero-spec.ts` is hand-written; the workspace can create an experiment from that supported template with a rebound claim node and bounded parameter overrides (`src/server/experiment-templates.ts`), and `validateExperimentSpec` checks the stored plan before a gate opens. The generate-then-reprompt loop described below is the target, not current behaviour.
 
-Input: the claim node, the method node, the dataset node, and any code URLs. Output is an `ExperimentSpec` ([04](./04-experiment-runtime.md)) minus resolved dataset hashes, which the application fills in by fetching the file.
+Target input: the claim node, the method node, the dataset node, and any code URLs. Target output: an `ExperimentSpec` ([04](./04-experiment-runtime.md)) minus resolved dataset hashes, which the application fills in by fetching the file.
 
 Hard rules the planner enforces, checked in code before the approval screen:
 
-- `mode` is present and is not `exact`; `network` is `none` and `language` is `python`.
+- `claimNodeId` is a non-empty string; `mode` is present and is `adapted` or `conceptual` (`exact` is refused); `network` is `none` and `language` is `python`.
 - Exactly one `entrypoint`. It must be `python <file>.py`, `python3 <file>.py` or a bare `.py`, with no shell operators, pipes, redirects or flags; the file must exist in `files`.
+- `image` is exactly the pinned template `researchgraph-python:locked`.
 - Every dataset has an http(s) URL on the allowed host list (OpenML, UCI, GitHub, Hugging Face) and no loopback, private-range or link-local host.
-- Sandbox file paths cannot be absolute or traverse out of the workspace.
+- Sandbox file paths and dataset paths cannot be absolute or traverse out of the workspace.
 - The script writes metrics to `/output/metrics.json` in executable code — a mention inside a comment does not count. This is not optional: the evaluator reads nothing else.
+- `criteria.checks` is non-empty, every `op` is valid, and every check has a numeric `value` (`within` also needs a numeric `tolerance`).
 - `timeoutSeconds` is at most 120, and the estimated runtime (`parameters.estimatedRuntimeSeconds`) is under 60 seconds.
-- No `pip install` inside executable script code; the image already has the libraries.
+- No `pip install` or `subprocess` inside executable script code; the image already has the libraries.
 
 A spec that violates a rule is rejected with the full list of errors. On `main` that rejection fails the stage; there is no re-prompt.
 
@@ -122,16 +134,18 @@ One `runner.run(spec)` call. The run row is written with the approved, frozen sp
 Deterministic. The verdict is computed by evaluating `spec.criteria` against `result.metrics`:
 
 ```
-exitCode !== 0                                    → 'failed'
 criteria.checks is empty                          → 'inconclusive'
+exitCode !== 0                                    → 'failed'
 any required metric missing or non-finite         → 'inconclusive'
 mode 'all': every check passes                    → 'match', else 'mismatch'
 mode 'any': at least one check passes             → 'match', else 'mismatch'
 ```
 
+The empty-checks case is checked first, so it stays `inconclusive` even on a non-zero exit; `PLAN_EXPERIMENT` refuses an empty `criteria.checks`, so it is a defensive branch rather than a reachable spec through the gate.
+
 Every check is recorded in `verdict_detail.checks` with its measured value, threshold and pass flag, so per-check outcomes stay visible whatever the aggregate says.
 
-The model is then called **only** to write a two-sentence explanation of the gap, given the spec, the metrics and the criteria. It cannot change the verdict; the verdict is already a row by the time the explanation is requested. On `main` that call is pinned to `gemini-4-hydrogen` (`EXPLAIN_GAP_MODEL_ID`), and its `agent_tasks` row id becomes the `taskId` on the `EVALUATE` `stage.finished` event.
+The model is then called **only** to write a two-sentence explanation of the gap, given the spec, the metrics and the criteria. It cannot change the verdict: `evaluateExperiment` computed it before the call, and the returned verdict is the code-computed value, not the model's text. On `main` that call is pinned to `gemini-4-hydrogen` (`EXPLAIN_GAP_MODEL_ID`); when it succeeds, its `agent_tasks` row id becomes the `taskId` on the `EVALUATE` `stage.finished` event. A failed explanation call is still recorded as a failed `agent_tasks` row and leaves the verdict in place with `explanation: null`.
 
 This is worth restating because it is the cheapest possible defence against the thing that makes AI research tools untrustworthy: the explanation is prose, the verdict is arithmetic.
 
@@ -139,7 +153,7 @@ This is worth restating because it is the cheapest possible defence against the 
 
 **Status on `main`: built.** `src/server/branch.ts` clones the frozen spec, enforces the one-parameter diff and persists the branched experiment plus a queued Run B with `parentRunId`. EXECUTE adopts that queued attempt-1 row under the experiment row lock (#62) instead of inserting an unlinked run, freezes the approved spec and refuses a duplicate. The comparison view itself still renders the recorded fixture.
 
-Input: a completed run and a parameter name. The branch copies the frozen `spec`, applies exactly one change, re-runs `PLAN_EXPERIMENT`'s validation (not its generation), and creates a new `experiment` with `parentRunId` pointing at the ancestor. The parent row is never touched.
+Input: a completed run and a parameter name. The branch copies the frozen `spec`, applies exactly one change, re-runs `PLAN_EXPERIMENT`'s validation (not its generation), and creates a new `experiment` plus a queued child `runs` row whose `parentRunId` points at the ancestor. The parent row is never touched.
 
 One parameter, enforced: the diff between parent and child `spec` must have exactly one changed leaf path. A two-parameter change is rejected with an error the UI shows.
 
@@ -147,18 +161,19 @@ One parameter, enforced: the diff between parent and child `spec` must have exac
 
 **Status on `main`: built.** `src/server/branch.ts` implements the loop and `src/server/pipeline-delivery/production-stages.ts` starts it after a failed or timed-out run. Bounded 429 backoff in `callModel` remains the only retry behaviour for other stages.
 
-On `failed` or `timeout`, up to **two** repair attempts. A non-zero exit, a
-missing or invalid `metrics.json`, and a sandbox timeout enter the loop
-(`isRepairableRunnerFailure`). A pinned-package mismatch or an untyped
-runner/provider failure does not: rewriting the script cannot fix an environment
+On `failed` or `timeout`, up to **two** repair attempts. A non-zero exit is
+repaired directly; a missing or invalid `metrics.json` and a sandbox timeout
+are typed failures `isRepairableRunnerFailure` accepts. A pinned-package
+mismatch, a dataset fetch/hash failure or an untyped runner/provider failure
+does not: rewriting the script cannot fix an environment, an upstream dataset
 or an SDK outage. A successful repaired run persists its own reproducibility
 notebook and artifacts against its own `runs` row, exactly like the first run.
 
 1. `REPAIR_SCRIPT` receives the script, the spec, and the last 4,000 characters of stderr.
 2. It returns a full replacement script, not a diff.
-3. The new script re-enters validation and is re-approved automatically only if the repair changed nothing but imports, column names, or paths. Any other change re-opens the approval gate.
+3. The new script re-enters validation and is re-approved automatically only if the repair changed nothing but imports, column names, or paths. Any other change re-opens the approval gate. The auto-approval diff is bounded at 500 lines and 250,000 comparison cells; a larger script fails closed to manual approval.
 
-Every executed repair candidate is its own `runs` row with `attempt` incremented and `parentRunId` chained. A `REPAIR_SCRIPT` call that never yields a valid replacement — a model failure, an empty or unchanged script, or a validation failure — consumes one of the two attempts but writes no run row, because no candidate was executed. The graph shows the chain, which is the visual form of the demo's "errors and fixes appear as linked nodes" beat.
+Every executed repair candidate is its own `runs` row with `attempt` incremented and `parentRunId` chained. A `REPAIR_SCRIPT` call that never yields a valid replacement — a model failure, an empty or unchanged script, or a validation failure — consumes one of the two attempts but writes no run row, because no candidate was executed. Each terminal attempt is projected as its own run and result node, but production writes no `derived_from` edge between attempts: the chain lives in `runs.attempt` and `runs.parentRunId` (the seed writes its own run-lineage edges).
 
 The two-attempt ceiling is not a safety measure, it is a demo measure. An unbounded loop can burn a recording session.
 
@@ -168,7 +183,7 @@ The two-attempt ceiling is not a safety measure, it is a demo measure. An unboun
 
 **Status:** `agent_strategies` and `agent_tasks` exist, `callModel` records every attempt, and `extractClaims` accepts an optional `strategyId` for the task row. `extractClaims` and `proposeEdges` also accept a stable `runId` / `runLabel` and write them as `input_ref.extractionRunId` / `input_ref.extractionRunLabel`; every pass of one batch shares the id, and a caller that omits it produces legacy unattributed rows rather than an invented id. Automated `pickStrategy` selection is not built; `GET /api/strategies` and `StrategyDashboard` aggregate `agent_tasks` per run when a database workspace UUID is active and render `DEMO_STRATEGIES` in demo fixture mode.
 
-This is the entire "evolving agents" mechanism.
+This is the entire "evolving agents" mechanism. The intended selection rule, not present on `main`:
 
 ```ts
 function pickStrategy(kind: TaskKind, rows: StrategyStat[]): Strategy {
@@ -198,14 +213,14 @@ Success is defined per task kind by verified outcomes only:
 
 A strategy that produces a claim with a fabricated quote is not a partial success. It is a failure with a longer explanation.
 
-The dashboard is a `GROUP BY` over `agent_tasks`, with no separate score to keep in sync. `GET /api/strategies` and `StrategyDashboard` read `agent_tasks` rows when a database workspace UUID is active and group them by `(run, task_kind, strategy_id)`. Per-extraction-run attribution is recorded by `extract_claims` and `propose_edges`; rows without a run id, including embeddings and task history written before this convention, remain visible in the unattributed bucket. Automated strategy selection remains open: the seed records three real `single_pass` extraction batches (one per paper), not a second strategy over the same paper.
+The dashboard is a `GROUP BY` over `agent_tasks`, with no separate score to keep in sync. `GET /api/strategies` and `StrategyDashboard` read `agent_tasks` rows when a database workspace UUID is active and group them by `(run, task_kind, strategy_id)`. Per-extraction-run attribution is recorded by `extract_claims` and `propose_edges`; rows without a run id, including embeddings and task history written before this convention, remain visible in the unattributed bucket. Automated strategy selection remains open: the seed records three attributed `single_pass` extraction batches (one per paper), not a second strategy over the same paper.
 
 ## Model discipline
 
 Because of structured-output schema limits ([ADR 0009](./adr/0009-gemini-only.md), [ADR 0014](./adr/0014-meta-muse-spark-contributor-provider.md)):
 
 - Every schema is flat or one level of nesting. No recursive `$ref`.
-- Never rely on `minLength`, `maxLength`, `uniqueItems` (or Meta `minimum`/`maximum` grammar keywords) — they are ignored or stripped during generation. Enforce in Zod after the call, not in the schema before it.
+- Never rely on `minLength`, `maxLength` or `uniqueItems`; both providers ignore them during generation, and Meta's strict mode also strips numeric bounds (`minimum`, `maximum`). Enforce in Zod after the call, not in the schema before it.
 - Never exceed 12 items in a top-level array; large arrays increase truncation risk and make validation all-or-nothing.
 
 Every call is sequential. Quotas are project-wide, so the pipeline never issues parallel requests. Text calls go through one `callModel()` wrapper (`src/server/model.ts`) that implements exponential backoff with jitter on 429/503, disables provider auto-retries, redacts sent secrets on errors, and writes one `agent_tasks` row per **physical attempt** with cost, tokens and latency. Embeddings use the same queue and task-row helpers (`enqueueProcessTask`) via `embedMany`.

@@ -16,15 +16,16 @@ Four people, seven days, one deadline. The split exists so that nobody waits for
 Two people never edit the same file. This is the whole trick.
 
 ```
-src/shared/**                       ivory-26   contracts — heads-up before a change
+src/shared/**                       ivory-26   contracts, tags — heads-up before a change
 src/db/**                           ivory-26   schema, migrations, pipeline DB API
 src/server/model.ts                 ivory-26   the one callModel wrapper
 src/server/auth.ts                  ivory-26
 src/server/auth.server.ts           ivory-26
 src/server/auth/**                  ivory-26
+src/server/pipeline.ts              ivory-26   #7 run → graph projection
 src/server/pipeline-delivery/**     ivory-26   SSE delivery, approval path, stages
 src/server/pipeline-transport/**    ivory-26   framing, heartbeat, budget, approval poll
-src/routes/api/**                   ivory-26   route adapters
+src/routes/api/**                   ivory-26   route adapters, including /api/nodes and /api/edges
 scripts/ .github/ docs/             ivory-26
 
 src/server/ingest/**                CyberCodezilla
@@ -36,21 +37,20 @@ src/server/planner.ts               yashhh-23
 src/server/runner.ts                yashhh-23
 src/server/evaluate.ts              yashhh-23
 src/server/evaluate-verdict.ts      yashhh-23
+src/server/branch.ts                yashhh-23   repair loop, what-if branch
+src/server/notebook.ts              yashhh-23
 
 src/routes/index.tsx, __root.tsx    frag2win
-src/components/**                   frag2win
+src/components/**                   frag2win   canvas, panels, landing, ui, dither-kit, react-bits
+src/lib/**                          frag2win   shared class-name and token helpers
+src/utils/**                        frag2win   browser → API clients, including nodeClient.ts
 src/data/**                         frag2win
 fixtures/**                         frag2win
 ```
 
-Planned files with an owner but no file yet:
+The two files that were planned when the split was written now exist: `src/server/notebook.ts` (yashhh-23, #28) and `scripts/seed*` (ivory-26, #8). `src/server/pipeline.ts` (`projectRunToGraph`, #7) and `src/server/branch.ts` (repair loop and what-if branch) are likewise on `main`.
 
-| File | Owner | Issue |
-|---|---|---|
-| `src/server/notebook.ts` — server-side notebook | yashhh-23 | #28 |
-| `scripts/seed*` — workspace rebuild | ivory-26 | #8 |
-
-Enforced in `.github/CODEOWNERS`. If you need a change in someone else's file, ask them; do not open a parallel edit.
+Enforced in `.github/CODEOWNERS`, including the `src/lib/**` and `src/utils/**` browser helpers. If you need a change in someone else's file, ask them; do not open a parallel edit.
 
 ## The contracts that unblock everyone
 
@@ -68,19 +68,19 @@ The demo workspace renders `fixtures/workspace.json`. Database workspaces load t
 
 ## What each stream can pick up now
 
-- **CyberCodezilla** — the workspace-scoped path (`ingestSourceToGraphForWorkspace`, `POST /api/sources`) and the `sectioned` and `table_first` strategies are built; the sources page still ingests with the default `single_pass`, so accepting a strategy on the route and surfacing the choice is the next piece.
-- **frag2win** — the canvas, overview, experiments and strategy pages read live data when a database workspace is active, and the approval modal POSTs to the real gate. What remains is starting Run B (what-if) from the UI and a live comparison view; the comparison still renders the recorded fixture. Keep every fixture value labelled as recorded when no database workspace is selected.
-- **yashhh-23** — the export modal surfaces the persisted notebook from `run_artifacts`; automated strategy selection (#26) and plan generation are what remains.
-- **ivory-26** — #7 graph write-back and #9 deploy are landed; #8 seed and #16 sign-in screens are built. The remaining step is redeploying `main` after this branch merges.
+- **CyberCodezilla** — the workspace-scoped path (`ingestSourceToGraphForWorkspace`, `POST /api/sources`) is built, and `src/server/extract/claims.ts` implements all three strategies: `single_pass`, `sectioned` and `table_first`. The sources page still ingests with the default `single_pass`, so the remaining work is UI-owned: accepting a strategy on the route and surfacing the choice.
+- **frag2win** — the canvas, overview, experiments and strategy pages read live data when a database workspace is active, and the approval modal POSTs to the real gate. Notes, tags and persisted edge review (#74), the live pipeline timeline (#75), and the editorial UI overhaul with a public landing page at `/` (#79) are on `main`. What remains is starting Run B (what-if) from the UI — `branchWhatIf` exists in `src/server/branch.ts` but no route or control calls it — and a live comparison view; `ComparisonView` still renders `DEMO_NODES` from the recorded fixture. Keep every fixture value labelled as recorded when no database workspace is selected.
+- **yashhh-23** — the repair loop (#26), the what-if branch module (#27), queued Run B adoption (#62) and the notebook export (#28, surfaced in the export modal from `run_artifacts`) are built. Automated strategy selection and model-generated plans are not: `src/server/planner.ts` validates a hand-written spec, and `HERO_EXPERIMENT_SPEC_RUN_A` is still the demo spec.
+- **ivory-26** — #7 graph write-back, #9 deploy, #8 seed and #16 sign-in screens are landed; production is current and aliased. The remaining work is the deck (#29) and the five-minute video (#30).
 
-## Where each stream stands — 28 November
+## Where each stream stands — 30 November
 
 | Stream | Landed | Open |
 |---|---|---|
-| Foundation & Integration (ivory-26) | scaffold, schema, auth server, transport, pipeline persistence, SSE delivery, CI reviewer, seed (#8), sign-in screens (#16), browser→pipeline bridge (#20), guarded graph and workspace reads (#18), guarded strategy dashboard reads (related to #22), graph write-back (#7), deploy (#9) | redeploying `main` after the merge that carries this branch |
-| Ingestion & Extraction (CyberCodezilla) | PDF reading order, chunking, embeddings, claim extraction, edge proposal, retrieval, Firecrawl, the workspace-scoped ingestion→graph path (`ingestSourceToGraphForWorkspace`, `POST /api/sources`), `sectioned` and `table_first` strategies | surfacing an extraction-strategy choice in the sources page |
-| Canvas & UI (frag2win) | canvas, evidence, approval, fixture run comparison (#21), dashboard, exports, live graph, strategy and pipeline reads, experiment creation and live run approval when a database workspace or experiment is active, run results written back to the canvas (#7) | starting Run B (what-if) from the UI; a live comparison view (the comparison still renders the recorded fixture) |
-| Runtime & Evaluation (yashhh-23) | planner validation, E2B runner, pinned-environment verification, hero run, deterministic verdict, what-if branch module and queued-run adoption (#62), repair loop, server-side notebook, persisted notebook surfaced in the export modal | strategy selection, plan generation |
+| Foundation & Integration (ivory-26) | scaffold, schema, auth server, transport, pipeline persistence, SSE delivery, CI reviewer, seed (#8), sign-in screens (#16), browser→pipeline bridge (#20), guarded graph and workspace reads (#18), guarded strategy dashboard reads (related to #22), graph write-back (#7), deploy (#9), notes, tags and persisted edge review (#74) | the deck (#29) and the five-minute video (#30) |
+| Ingestion & Extraction (CyberCodezilla) | PDF reading order, chunking, embeddings, claim extraction, edge proposal, retrieval, Firecrawl, the workspace-scoped ingestion→graph path (`ingestSourceToGraphForWorkspace`, `POST /api/sources`), all three extraction strategies (`single_pass`, `sectioned`, `table_first`) | surfacing an extraction-strategy choice in the sources page (UI-owned) |
+| Canvas & UI (frag2win) | canvas, evidence, approval, fixture run comparison (#21), dashboard, exports, live graph, strategy and pipeline reads, experiment creation and live run approval when a database workspace or experiment is active, run results written back to the canvas (#7), notes/tags UI and persisted edge review (#74), live pipeline timeline (#75), editorial UI overhaul and public landing page (#79) | starting Run B (what-if) from the UI; a live comparison view (the comparison still renders the recorded fixture) |
+| Runtime & Evaluation (yashhh-23) | planner validation, E2B runner, pinned-environment verification, hero run, deterministic verdict, what-if branch module (#27) and queued-run adoption (#62), repair loop (#26), server-side notebook (#28), persisted notebook surfaced in the export modal | automated strategy selection; model-generated plans |
 
 ## The original day-by-day
 

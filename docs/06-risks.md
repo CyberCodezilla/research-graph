@@ -2,17 +2,17 @@
 
 Ordered by how likely they are to cost the submission, not by how interesting they are.
 
-Status as of 28 November. Rows marked **verified** have been exercised against the real service; they stay in the table because the recording depends on the service again.
+Status as of 30 November. Rows marked **verified** have been exercised against the real service; they stay in the table because the recording depends on the service again.
 
 | # | Risk | Likelihood | Impact | Mitigation | Fallback |
 |---|---|---|---|---|---|
 | 1 | **The browser never reaches the pipeline** | Low — **verified** | High | PR #68 exercised browser approval through pipeline completion and rejection through cancellation using fresh pending experiments in the workspace seeded by #8 | Record the backend and the UI separately, and say so |
-| 2 | **Production drifts from `main` before submission** | Medium | High | Production is live at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`; #9 closed); redeploy after the last merge and verify the deployed link before recording, per [11-deploy](./11-deploy.md) | Record against the deployed URL and state which commit is live |
+| 2 | **Production drifts from `main` before submission** | Medium | High | Production is live at <https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team `sahil-64d5`; #9 closed), and the current deployment is Ready and aliased to that URL from app revision `c36f242`. Re-check the alias immediately before recording, and redeploy only if `main` has moved past it, per [11-deploy](./11-deploy.md) | Record against the deployed URL and state which commit is live |
 | 3 | Seed replay exceeds the one-minute target | Medium | Medium | `pnpm seed` rebuilds the recorded workspace through the production paths (#8); replay takes 3m07s on the free-tier embedding quota, capture 5m29s | Use a billed Gemini embedding key for the take, or record embeddings; the video does not depend on a fresh seed |
-| 4 | **Deck written on the last night** | High | High | The deck is not on `main` | Ship a shorter deck; the video carries the submission |
+| 4 | **Deck written on the last night** | High | High | The deck (#29) is not on `main`, and the five-minute video (#30) is not yet cut | Ship a shorter deck; the video carries the submission |
 | 5 | The failure beat has no real failure to show | High | Medium | The repair loop is built; a real failed sandbox or provider error must still supply the material | Say out loud what the failure exposed and how the repair loop handles it |
 | 6 | Text-provider 429/503 during recording | Medium | High | Sequential calls only; 429/503 backoff with jitter; warm the pipeline before the take | Recorded segments; re-run the failing section |
-| 7 | Four part-time people collide on the run→node seam | High | Medium | One owner; `projectRunToGraph` (#7) owns the seam and is covered by integration tests | Keep the interface frozen and the owner named |
+| 7 | Four part-time people collide on the run→node seam | High | Medium | Landed as `projectRunToGraph` (#7): one owner, and `pipeline.integration.test.ts` covers the seam | Keep the interface frozen and the owner named |
 | 8 | A judge asks for a live run and one is attempted | Medium | High | Do not offer one. The video is the artifact | Pre-warmed sandbox and a rehearsed 90-second path |
 | 9 | Text-provider capacity (`high demand`) | Medium | Medium | Bounded 429/503 retries; a failed explanation is recorded and the verdict still completes | Record without the explanation, or retake the segment |
 | 10 | E2B unavailable at record time | Low — **verified** on 25 Nov | High | Warm a sandbox before recording; each section recorded separately | Local Docker run captured separately and labelled |
@@ -37,13 +37,13 @@ The model makes the judgement at each step; the system decides which step is nex
 FOREST is broader and further along. We are narrower and we make one claim they do not: every edge carries its evidence, and every result is compared against the reported value under an explicitly declared reproduction mode. We borrowed their edge vocabulary and said so.
 
 **"Does it work on papers outside ML?"**
-The ingest path can read them. Execution is limited to tabular ML, and the current UI does not yet enforce that distinction, so the answer today is "it can read them; it cannot run them".
+The ingest path can read them. Execution is limited to one fixed tabular template: `POST /api/experiments` refuses a claim that is not about random-forest variable importance with `CLAIM_TEMPLATE_MISMATCH`, so the answer today is "it can read them; it cannot run them".
 
 **"What stops it from making things up?"**
 Three things: a claim whose quote is not verbatim in the source is rejected, an edge cannot be written without evidence because the database refuses it, and the verdict is computed by code before any model is asked to explain it.
 
 **"What about your own scoreboard — is it real?"**
-The design is a `GROUP BY` over `agent_tasks` and nothing else. `GET /api/strategies` reads `agent_tasks` for an authorized workspace UUID and `StrategyDashboard` aggregates them via `aggregateAgentTasks`; when no database workspace is active, it falls back to `DEMO_STRATEGIES` clearly labelled `DEMO FIXTURE`.
+The design is a `GROUP BY` over `agent_tasks` and nothing else. `GET /api/strategies` reads `agent_tasks` for an authorized workspace UUID and `StrategyDashboard` aggregates them with `aggregateAgentTasksByRun`; when no database workspace is active, it falls back to `DEMO_STRATEGIES` clearly labelled `Demo Fixture`.
 
 **"Is what I see on screen coming from the database?"**
 When an authenticated workspace UUID is selected, `/api/graph`, `/api/workspaces`, and `/api/strategies` read Postgres; otherwise, the workstation renders `fixtures/workspace.json` labelled as a fixture.

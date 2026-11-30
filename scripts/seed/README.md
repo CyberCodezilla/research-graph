@@ -2,11 +2,11 @@
 
 `pnpm seed` rebuilds the recorded workspace from an empty application database
 through the real production paths. It ingests the three checked-in PDFs,
-extracts a claim and the method/dataset nodes, proposes evidenced edges,
-executes Run A and Run B through the production claim → approval gate →
-plan → E2B → evaluate pipeline, and writes the run-lineage edges and graph
-projection. It never replays a fixture and never writes a metric, verdict or
-artifact of its own.
+extracts claims and the method/dataset nodes, resolves the hero claim, proposes
+evidenced edges, and executes Run A and Run B through the production claim →
+approval gate → plan → E2B → evaluate pipeline, and writes the run-lineage
+edges and graph projection. It never copies fixture rows and never writes a
+metric, verdict or artifact of its own.
 
 `pnpm seed:compare` reads two independently seeded databases and checks them
 as the same logical workspace. `fixtures/workspace.json` is a UI fixture with
@@ -24,11 +24,12 @@ pnpm seed --print-approval
                           # print the frozen logical specs + hashes; no DB needed
 pnpm seed:compare         # compare two seeded databases; read-only
 pnpm seed:check           # typecheck this directory's owned files
-pnpm seed:test            # pure unit tests: assets, selector, comparison, edges
+pnpm seed:test            # pure unit tests: assets, contracts, hero-claim
+                          # selector, comparison, edges and run orchestration
 ```
 
-The package `typecheck` script runs `pnpm seed:check` after the app typecheck;
-`pnpm test` runs the seed tests after the app suite.
+The package `typecheck` script runs the seed tsconfig check after the app
+typecheck; `pnpm test` runs the seed tests after the app suite.
 
 ### Loader
 
@@ -69,15 +70,19 @@ pipeline:
 
 The seed does **not** write a metric, verdict, artifact or approval decision on
 its own. Every one of those is read back from a `runs`/`run_artifacts` row or
-recorded by the production gate. Node positions remain at the schema default
-`(0, 0)`; the canvas/force layout owns placement.
+recorded by the production gate. It also writes no note nodes, tags or edge
+reviews; those belong to the review routes (#74). Ingestion nodes and the
+spec-derived run anchors keep the schema default position `(0, 0)`;
+`projectRunToGraph` places each run/result node at a fixed offset from its
+claim, and the graph route's deterministic layout positions the rows for
+display.
 
 ## Required environment
 
 | Variable | Why |
 |---|---|
-| `DATABASE_URL` | Fresh, migrated application database. The seed refuses a non-empty schema and runs the committed migrations itself. |
-| `META_API_KEY` | Meta Model API key for text calls (claim extraction, edge proposal, planning, `explain_gap`). Contributor mode is the pinned `muse-spark-1.3-contributor` model. The application runtime selects Meta when this key is set; the seed pins it regardless. Not needed when replaying a recording. |
+| `DATABASE_URL` | Fresh application database. The seed runs the committed migrations itself and refuses a schema that already contains application rows unless `SEED_ALLOW_EXISTING_DATA=1`. |
+| `META_API_KEY` | Meta Model API key for text calls (claim extraction, edge proposal, `explain_gap`). Contributor mode is the pinned `muse-spark-1.3-contributor` model. The application runtime selects Meta when this key is set; the seed pins it regardless. Not needed when replaying a recording. |
 | `SEED_RECORD_MODEL_OUTPUTS` / `SEED_REPLAY_MODEL_OUTPUTS` | Optional seed-only capture or replay of structured model responses for the deterministic two-seed baseline. Set at most one; paths are described below. |
 | `SEED_EMBEDDING_PACING_MS` | Optional pause between sources; use `65000` for a replay burst on the Gemini free tier. Defaults to 0. |
 | `GOOGLE_GENERATIVE_AI_API_KEY` or `GEMINI_API_KEY` | Gemini embeddings only (`gemini-embedding-2`). |
@@ -151,9 +156,9 @@ own.
    verdict, and captures the run baseline.
 7. `writeRunGraphEdges` writes the five run-lineage edges after both runs are
    terminal.
-8. The CLI prints `{ graph, runAnchors, runs, runEdges, timing }`. `timing`
-   excludes human review time, and `underOneMinute` is a measurement, not a
-   claim.
+8. The CLI prints `{ graph, runAnchors, runs, runEdges, timing }`.
+   `timing.elapsedMs` excludes human review time, `timing.wallMs` includes it,
+   and `underOneMinute` is a measurement of `elapsedMs`, not a claim.
 
 ## Non-interactive approval
 
@@ -189,8 +194,8 @@ typed problem. Version 1 rules:
   case folding, no fuzzy match, no dash folding);
 - accept a claim whose quote equals the anchor, contains it, or is a contiguous
   fragment of at least 80 characters;
-- collapse byte-identical `(text, quote)` duplicates to the lowest claim node
-  id; every other multi-match is `HERO_CLAIM_AMBIGUOUS`;
+- collapse duplicates with identical normalised `(text, quote)` to the lowest
+  claim node id; every other multi-match is `HERO_CLAIM_AMBIGUOUS`;
 - never guess and never fabricate a claim.
 
 The anchor is verified against the real Strobl 2007 PDF, not the UI fixture:
@@ -238,8 +243,9 @@ titles:
 - Extracted method and dataset nodes remain in the graph for evidence, but
   they are never run anchors.
 
-The database check `edges_have_evidence` is never bypassed: every edge has a
-`evidence_run_id` (these five) or an `evidence_chunk_id` (knowledge edges).
+The database check `edges_have_evidence` is never bypassed: every edge has an
+`evidence_run_id` (the `projectRunToGraph` edge and these five) or an
+`evidence_chunk_id` (knowledge edges).
 
 ### Recorded model outputs (deterministic baseline)
 
@@ -270,8 +276,11 @@ optional in replay mode; the Gemini embedding key is still required.
 
 The Meta generator is the application's text provider when `META_API_KEY` is
 set (`gemini-3.8-flash` otherwise). The seed pins Meta and its record/replay
-wrapper in `scripts/seed/model.ts`; the application runtime never reads
-`SEED_RECORD_MODEL_OUTPUTS` or `SEED_REPLAY_MODEL_OUTPUTS`.
+wrapper in `scripts/seed/model.ts`; it remaps every text call to
+`muse-spark-1.3-contributor`, including the evaluator's `gemini-4-hydrogen`
+`explain_gap` pin, so the `agent_tasks` row names the model that actually
+answered. No application module imports `src/server/model-replay.ts`, so the
+runtime never reads `SEED_RECORD_MODEL_OUTPUTS` or `SEED_REPLAY_MODEL_OUTPUTS`.
 
 The recording is intentionally committed: it is the model-output baseline, not
 `fixtures/workspace.json`. Recapture only when the prompts, model or pin
@@ -339,6 +348,10 @@ to the fresh database automatically:
   gates.
 - `0002_repair_approval_gates.sql` adds the repair-gate linkage merged from
   the repair loop.
+- `0003_loving_human_fly.sql` adds `tag_category`, `node_tags`, its
+  workspace/category index, and the nullable `edges.reviewed_by` /
+  `edges.reviewed_at` columns. The seed writes no tags or reviews; it needs
+  the migration only so its schema matches production.
 
 Use the `pgvector/pgvector:pg18` image (or any Postgres with the `vector`
 extension available). `pnpm db:push` is the disposable-branch alternative but
@@ -346,8 +359,8 @@ does not record migration history; `db:migrate` is the repeatable path.
 
 ## Exercising on a fresh disposable database
 
-The existing `.env` database is not empty, so do not point the seed at it. Use
-a disposable pgvector Postgres. The seed applies migrations itself:
+Do not point the seed at a database that already has application rows. Use a
+disposable pgvector Postgres; the seed applies migrations itself:
 
 ```bash
 # 1. Fresh database
@@ -414,27 +427,35 @@ seed never resets it for you.
    pacing, so `timing.underOneMinute` is false but the amended budget is met.
    The original one-minute target remains a follow-up: a billed Gemini
    embedding key, or recording embeddings as well, is needed for it.
-4. **Node positions.** The seed leaves `nodes.position_x/y` at `(0, 0)`. The
-   canvas/force layout owns placement.
+4. **Node positions.** Ingestion nodes and the spec-derived run anchors keep
+   `nodes.position_x/y` at `(0, 0)`. `projectRunToGraph` writes the run/result
+   nodes at fixed offsets from their claim, and the graph route's deterministic
+   layout owns display placement.
 5. **Merged dependencies.** The what-if branch (#66), repair loop (#65) and
-   notebook export (#67) are now on `main`; this branch merges them and no
-   longer depends on unmerged PRs. The seed still refuses with
-   `WHAT_IF_UNAVAILABLE` rather than stubbing the what-if service.
+   notebook export (#67) are on `main`; the seed no longer depends on unmerged
+   PRs. It still refuses with `WHAT_IF_UNAVAILABLE` rather than stubbing the
+   what-if service.
 6. **Repairs.** A successful hero run never repairs. If the production
    pipeline opens a repair gate during EXECUTE, the seed fails closed with
    `REPAIR_APPROVAL_UNAVAILABLE`; it has no operator in the execution loop and
    will not fabricate a decision.
 
-## Verified in this worktree
+## Verification record
+
+The reference-environment lines describe the current tree; the remaining
+entries are historical records from the seed's development, labelled by build
+where a build is named.
 
 - `pnpm typecheck` — pass (app + seed config).
-- `pnpm seed:test` — 6 files, 90 pure tests pass.
-- `scripts/seed/run-edges.integration.test.ts` — 4 real-Postgres tests pass:
+- `pnpm seed:test` — 6 files, 93 pure tests pass.
+- `scripts/seed/run-edges.integration.test.ts` covers four real-Postgres cases
+  when `TEST_DATABASE_URL` points at a disposable pgvector database:
   spec-derived anchors, the five persisted edges, non-terminal-run refusal,
-  foreign-workspace refusal.
-- `pnpm test` with `TEST_DATABASE_URL` pointing at a disposable pgvector
-  container — 439 tests pass, 7 skipped, exit 0 (30 files), after merging
-  current `main` (#65/#66/#67) and adding the replay and 429/503 retry tests.
+  foreign-workspace refusal. The seed suite itself is pure and does not run
+  these.
+- Current reference environment: `pnpm typecheck`, `pnpm lint` and `pnpm test`
+  pass — 27 transport checks, 607 app tests in 49 files, and 93 seed tests;
+  87 opt-in integration tests skip without external services.
 - `pnpm build` — pass; `pnpm db:check` — pass.
 - `pnpm verify:hero` — pass in Docker: Run A and Run B execute the frozen
   parameters, produce distinct measured metrics, write `importance.csv`, match

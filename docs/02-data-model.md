@@ -125,7 +125,9 @@ export const edges = pgTable('edges', {
 ]);
 ```
 
-The `edges_have_evidence` constraint is the whole point of the graph. It lives in the database so that no future code path — not a migration, not a backfill script, not a model — can create an assertion without a citation.
+The `edges_have_evidence` constraint is the whole point of the graph. It lives in the database so that no future code path — not a migration, not a backfill script, not a model — can create an assertion without a citation. `edges_no_self_loop` makes a node asserting something about itself unrepresentable.
+
+`node_tags` is unique per node and label, and indexed by `(workspace_id, category)`. Replacing a note's tag set happens in one transaction while the node row is locked. Reviewing an edge sets `reviewed_by` and `reviewed_at` when it is accepted or rejected and clears both when it returns to `suggested`; the route cannot change the relation or evidence columns.
 
 ### Edge inspector acceptance criterion
 
@@ -144,14 +146,16 @@ export const experiments = pgTable('experiments', {
   approvedBy: text('approved_by'),
   approvedAt: timestamp('approved_at'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (t) => [
+  // Redundant on its own, but it lets every pipeline table carry a composite
+  // foreign key on (experiment_id, workspace_id).
+  unique('experiments_id_workspace_id_unique').on(t.id, t.workspaceId),
+]);
 
-// `experiments` also carries unique (id, workspace_id), so the pipeline tables
-// can prove with a composite foreign key that their workspace matches.
 export const runs = pgTable('runs', {
   id: uuid('id').primaryKey().defaultRandom(),
   experimentId: uuid('experiment_id').references(() => experiments.id, { onDelete: 'cascade' }).notNull(),
-  parentRunId: uuid('parent_run_id'),                  // self-reference, set for what-if and repairs
+  parentRunId: uuid('parent_run_id').references((): AnyPgColumn => runs.id), // set for what-if and repairs
   attempt: integer('attempt').notNull().default(1),
   status: runStatus('status').notNull().default('queued'),
   runner: text('runner').notNull().default('e2b'),
@@ -233,6 +237,13 @@ export const pipelineEvents = pgTable('pipeline_events', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   unique('pipeline_events_experiment_seq_unique').on(t.experimentId, t.seq),
+  index('pipeline_events_experiment_type_idx').on(t.experimentId, t.type),
+  foreignKey({
+    name: 'pipeline_events_experiment_workspace_fk',
+    columns: [t.experimentId, t.workspaceId],
+    foreignColumns: [experiments.id, experiments.workspaceId],
+  }).onDelete('cascade'),
+  check('pipeline_events_seq_positive', sql`${t.seq} > 0`),
   check('pipeline_events_event_seq_matches', sql`(${t.event} ->> 'seq')::integer = ${t.seq}`),
   check('pipeline_events_event_experiment_matches', sql`${t.event} ->> 'experimentId' = ${t.experimentId}::text`),
   check('pipeline_events_event_type_matches', sql`${t.event} ->> 'type' = ${t.type}`),
@@ -249,9 +260,21 @@ export const executionClaims = pgTable('execution_claims', {
   closeReason: text('close_reason').$type<'completed' | 'failed' | 'cancelled'>(),
 }, (t) => [
   unique('execution_claims_experiment_unique').on(t.experimentId),
+  unique('execution_claims_claim_id_unique').on(t.claimId),
+  unique('execution_claims_id_scope_unique').on(t.id, t.experimentId, t.workspaceId),
+  foreignKey({
+    name: 'execution_claims_experiment_workspace_fk',
+    columns: [t.experimentId, t.workspaceId],
+    foreignColumns: [experiments.id, experiments.workspaceId],
+  }).onDelete('cascade'),
+  check('execution_claims_expiry_after_claim', sql`${t.expiresAt} > ${t.claimedAt}`),
   check(
     'execution_claims_close_consistent',
     sql`(${t.closedAt} is null and ${t.closeReason} is null) or (${t.closedAt} is not null and ${t.closeReason} is not null)`,
+  ),
+  check(
+    'execution_claims_close_reason_values',
+    sql`${t.closeReason} is null or ${t.closeReason} in ('completed', 'failed', 'cancelled')`,
   ),
 ]);
 
@@ -268,6 +291,7 @@ export const approvalGates = pgTable('approval_gates', {
   decidedBy: text('decided_by'),
   decidedAt: timestamp('decided_at', { withTimezone: true }),
   decisionEventSeq: integer('decision_event_seq'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   unique('approval_gates_experiment_gate_seq_unique').on(t.experimentId, t.gateSeq),
   uniqueIndex('approval_gates_initial_claim_unique')
@@ -278,6 +302,31 @@ export const approvalGates = pgTable('approval_gates', {
   ),
   uniqueIndex('approval_gates_one_pending_per_experiment')
     .on(t.experimentId).where(sql`${t.status} = 'pending'`),
+  foreignKey({
+    name: 'approval_gates_experiment_workspace_fk',
+    columns: [t.experimentId, t.workspaceId],
+    foreignColumns: [experiments.id, experiments.workspaceId],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: 'approval_gates_claim_scope_fk',
+    columns: [t.executionClaimId, t.experimentId, t.workspaceId],
+    foreignColumns: [executionClaims.id, executionClaims.experimentId, executionClaims.workspaceId],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: 'approval_gates_gate_event_fk',
+    columns: [t.experimentId, t.gateSeq],
+    foreignColumns: [pipelineEvents.experimentId, pipelineEvents.seq],
+  }).onDelete('cascade'),
+  foreignKey({
+    name: 'approval_gates_decision_event_fk',
+    columns: [t.experimentId, t.decisionEventSeq],
+    foreignColumns: [pipelineEvents.experimentId, pipelineEvents.seq],
+  }).onDelete('cascade'),
+  check('approval_gates_status_values', sql`${t.status} in ('pending', 'approved', 'rejected')`),
+  check(
+    'approval_gates_decision_consistent',
+    sql`(${t.status} = 'pending' and ${t.decidedBy} is null and ${t.decidedAt} is null and ${t.decisionEventSeq} is null) or (${t.status} in ('approved', 'rejected') and ${t.decidedBy} is not null and ${t.decidedAt} is not null and ${t.decisionEventSeq} is not null)`,
+  ),
 ]);
 ```
 
@@ -336,13 +385,16 @@ type VerdictDetail = {
 
 | Rule | Where |
 |---|---|
-| An edge has evidence | `CHECK` constraint |
-| A claim's reported value is never overwritten by a measurement | separate tables, separate columns |
+| An edge has evidence | `edges_have_evidence` `CHECK` |
+| An edge cannot point a node at itself | `edges_no_self_loop` `CHECK` |
+| A claim's reported value is never overwritten by a measurement | `nodes.data.reported` and `runs.metrics` are separate payloads on separate rows |
 | A run's specification is immutable once executed | `runs.spec` is a frozen copy |
 | A what-if changes exactly one parameter | validated in `src/server/branch.ts` against the frozen parent spec; EXECUTE adopts the queued Run B attempt-1 row (#62) |
 | Every model call is accounted for | one `agent_tasks` row per physical attempt, success or failure |
 | Deleting a source or run cannot silently orphan an edge | `ON DELETE RESTRICT` on `evidence_chunk_id` and `evidence_run_id` |
 | One experiment starts at most one execution | unique `execution_claims.experiment_id` |
-| A gate can be decided once, and only on the plan offered | unique claim, partial unique pending gate, `gateSeq` + `offeredSpec` |
-| An event row cannot disagree with the event it stores | three `CHECK`s on `pipeline_events` |
+| A claim id is idempotent | unique `execution_claims.claim_id` |
+| A gate can be decided once, and only on the plan offered | partial unique initial/repair gate, partial unique pending gate, `gateSeq` + `offeredSpec` |
+| A note's tag is unique per label | unique `(node_tags.node_id, node_tags.label)` |
+| An event row cannot disagree with the event it stores | four `CHECK`s on `pipeline_events`, including a positive `seq` |
 | A pipeline row cannot belong to a different workspace than its experiment | composite foreign keys on all three pipeline tables |

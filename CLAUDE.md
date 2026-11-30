@@ -45,18 +45,19 @@ Much of the AI SDK material online describes v5 or v6 and will not compile. When
 
 `gemini-4-hydrogen` is a deliberate, evaluator-only exception: the Stage 7 `explain_gap` call uses it for the two-sentence explanation and always routes through `@ai-sdk/google`, while `evaluateExperiment` computes the verdict before that call and the model cannot change it. Every other text call site uses `gemini-3.8-flash` (`DEFAULT_MODEL_ID`), or Meta's `muse-spark-1.3-contributor` when `META_API_KEY` is explicitly configured (ADR 0014), and embeddings stay on `gemini-embedding-2`. `DEFAULT_PRICING` costs `gemini-3.8-flash` ($0.30 / $2.50), `gemini-4-hydrogen` ($1.50 / $7.50 Standard paid rate, thinking included at the output rate), and `muse-spark-1.3-contributor` ($0.10 / $0.20 published Contributor list rate, reasoning included in output); this is an accounting estimate, not billing telemetry.
 
-Structured output schemas stay flat or one level of nesting with no recursive `$ref`. Both Gemini and Meta strict JSON Schema ignore `minLength` / `maxLength` / `uniqueItems` (and numeric bounds for Meta) during generation, so `callModel` validates schema bounds in Zod after every call (with the 400-character verbatim `quote` limit and 240-character `rationale` limit enforced per item inside `extract/` validators).
+Structured output schemas stay flat or one level of nesting with no recursive `$ref`. Gemini's structured output ignores `minLength`, `maxLength` and `uniqueItems` during generation, and Meta's strict schema strips length/array bounds, `pattern`, `format` and numeric bounds before sending. `callModel` therefore validates schema bounds in Zod after every call (with the 400-character verbatim `quote` limit and 240-character `rationale` limit enforced per item inside `extract/` validators).
 
 `pnpm seed` pins Meta's `muse-spark-1.3-contributor` for its recorded baseline even when `META_API_KEY` is absent, because the committed recording is keyed to that model. Only the seed reads `SEED_RECORD_MODEL_OUTPUTS` / `SEED_REPLAY_MODEL_OUTPUTS`. Contributor mode permits Meta to train on prompts and responses; the seed sends only public paper text and generated specs, never a secret or personal data.
 
 ## Commands
 
-Ingestion, extraction, retrieval, the E2B runner, the deterministic evaluator, the SSE pipeline routes, sign-in/sign-up screens (#16), and the browser→pipeline / graph / strategy API clients are built. The seed (#8) is built. The graph write-back (#7) and deploy (#9) are not. Database commands read `DATABASE_URL` from `.env`; see [src/db/README.md](./src/db/README.md).
+Ingestion, extraction, retrieval, the E2B runner, the deterministic evaluator, the SSE pipeline routes, sign-in/sign-up screens (#16), the graph write-back (#7) and the deploy (#9, live at <https://research-graph-sage.vercel.app>) are built. Notes, tag categories and persisted edge review (#74) add `POST /api/nodes`, `PATCH /api/nodes/:nodeId` and `PATCH /api/edges/:edgeId`; `/` serves the public landing page to signed-out visitors and the workspace overview to signed-in ones. The seed (#8) is built. Automated strategy selection and model-generated plans are not built: `src/server/planner.ts` validates a plan, and `HERO_EXPERIMENT_SPEC_RUN_A` remains the hand-written demo spec. Database commands read `DATABASE_URL` from `.env`; see [src/db/README.md](./src/db/README.md).
 
 ```bash
 pnpm dev             # TanStack Start dev server
 pnpm build           # Vite client + SSR, Nitro server bundle
 pnpm typecheck
+pnpm lint            # oxlint src
 pnpm verify:hero     # Docker-only hero-spec check; needs a running daemon
 pnpm db:generate     # after editing src/db/schema.ts: new SQL + snapshot
 pnpm db:migrate      # apply committed migrations (empty database included)
@@ -70,21 +71,27 @@ pnpm seed            # rebuild the recorded workspace from an empty database (#8
 
 ```
 src/
-  routes/            TanStack Start routes (api/auth, api/pipeline, index)
+  routes/            TanStack Start routes (api/auth, api/graph, api/nodes,
+                     api/edges, api/pipeline, index)
   server/            ingest, extract, retrieval, firecrawl, planner, runner,
                      evaluate, model, auth, pipeline-delivery, pipeline-transport
   db/                schema, migrations, pipeline event/claim/gate queries
-  shared/            contracts frozen on day 0 — types, events
-  components/        canvas, panels, approval screen (fixture-driven UI)
+  shared/            frozen contracts plus types, events, tags and helpers
+  components/        canvas, panels, landing, ui primitives, dither-kit charts,
+                     react-bits effects, layout
+  lib/               cn() and shared class helpers
+  utils/             browser→pipeline / graph / node / strategy / overview /
+                     auth clients
   data/              demoWorkspace.ts — the recorded fixture the UI renders
 fixtures/            workspace.json, hero-spec.ts, papers, extract
-docs/                the documents above
+public/assets/landing/  landing-page imagery
+docs/                the documents above, screenshots/
 ```
 
-The UI renders `fixtures/workspace.json` and `fixtures/hero-spec.ts` when no database workspace UUID is active, and reads `/api/graph`, `/api/workspaces`, `/api/strategies`, and `/api/pipeline/:experimentId` when an authenticated workspace/experiment is selected. Do not present fixture values as measured run output.
+The UI renders `fixtures/workspace.json` and `fixtures/hero-spec.ts` when no database workspace UUID is active. When an authenticated workspace/experiment is selected it reads `/api/graph`, `/api/workspaces`, `/api/strategies` and `/api/pipeline/:experimentId`, and writes notes, tags and edge decisions through `/api/nodes`, `/api/nodes/:nodeId` and `/api/edges/:edgeId`. Signed-out visitors to `/` get the landing page. Do not present fixture values as measured run output.
 
 ## Working style
 
-The deadline is 30 November and the deliverable is a five-minute recording. A feature that is not in that recording did not ship. Ask before building anything that is not on the spine in [docs/05-plan.md](./docs/05-plan.md).
+The deliverable is a five-minute recording, and the build is scoped to it. A feature that is not in that recording did not ship. Ask before building anything that is not on the spine in [docs/05-plan.md](./docs/05-plan.md).
 
 Documentation is refreshed manually; there is no CI gate. Before a milestone or after a change to schema, stages, routes, commands, auth or ownership, follow [docs/10-docs-maintenance.md](./docs/10-docs-maintenance.md). Do not state that a fixture value is measured run output.

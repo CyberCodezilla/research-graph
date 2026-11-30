@@ -1,25 +1,32 @@
 # Deploy configuration (Vercel)
 
-Status: deployed to production at <https://research-graph-sage.vercel.app>
-(Vercel project `research-graph`, team `sahil-64d5`; app commit `33d9933`). The
-public URL redirects to `/sign-in`; Google sign-in completes and the signed-in
-user lands in their workspace. This document records what the deploy needs and
+Status: the latest production deployment is Ready and aliased to
+<https://research-graph-sage.vercel.app> (Vercel project `research-graph`, team
+`sahil-64d5`), created from app revision `c36f242`. The public URL serves a
+landing page at `/` to signed-out visitors; a signed-in user lands in the
+workspace overview. Sign-in completes and returns the user to their workspace.
+The landing page is the bare `/` route; a signed-out visitor who follows a
+workspace-specific link (`page`, `workspace`, `experimentId` or
+`monitorExperiment` in the query string) is redirected to `/sign-in` with a
+`redirect` back to that link. This document records what the deploy needs and
 which values are deliberately not in the repository.
 
 ## Runtime
 
 | Piece | Value | Why |
 |---|---|---|
-| Nitro preset | `vercel` when `VERCEL` is set | `vite.config.ts` selects it; TanStack Start has no Vercel-specific preset. |
-| Node | `26.x` | Vercel's current default is Node 26. `.nvmrc` / `.node-version` pin `26.13.1` locally. |
-| Function duration | 300 s on `/api/pipeline/**` | Vercel Hobby caps a function at 300 s and streamed time counts. The SSE budget is 240 s, so the terminal append still fits. |
+| Nitro preset | `vercel` when `VERCEL` is set (or `NITRO_PRESET`) | `vite.config.ts` selects it; TanStack Start has no Vercel-specific preset. |
+| Node | `26.x` | `package.json` `engines` pins `26.x`; `.nvmrc` / `.node-version` pin `26.13.1` locally. |
+| Function duration | 300 s on `/api/pipeline/**`, 60 s on `/api/runs/**` | Vercel Hobby caps a function at 300 s and streamed time counts. The SSE budget is 240 s, so the terminal append still fits; run-artifact downloads are bounded to 60 s. |
 | Package manager | `pnpm@12.23.0` | `packageManager` is pinned; Vercel reads it through corepack. |
 
-`vercel.json` keeps only `buildCommand` and `installCommand`. The duration is
-set through Nitro's `vercel.functions` / `functionRules` because Nitro emits the
-Build Output API config per function (`maxDuration` in each `.vc-config.json`),
-so the value travels with the function rather than depending on a separate
-`vercel.json` mapping.
+`vercel.json` keeps only `framework: null`, `buildCommand` and
+`installCommand`. The duration is set through Nitro's `vercel.functions` /
+`functionRules` because Nitro emits the Build Output API config per function
+(`maxDuration` in each `.vc-config.json`), so the value travels with the
+function rather than depending on a separate `vercel.json` mapping. The
+`vercel.functions.maxDuration` default is 300 s; `/api/runs/**` overrides it to
+60 s.
 
 ## Request limits
 
@@ -33,8 +40,9 @@ the same constant.
 
 ## Environment variables
 
-Set every value below in the Vercel project (Production and Preview). They are
-server-only; none should be prefixed with `VITE_`.
+Set every required value below in the Vercel project (Production and Preview);
+optional rows are set only when their feature is used. They are server-only;
+none should be prefixed with `VITE_`.
 
 | Variable | Required | Purpose |
 |---|---|---|
@@ -47,9 +55,9 @@ server-only; none should be prefixed with `VITE_`.
 | `FIRECRAWL_API_KEY` | only for Firecrawl ingestion | Project pages and repository READMEs. |
 | `FIRECRAWL_API_URL` | no | Firecrawl-compatible base URL override. |
 
-`GEMINI_API_KEY` is accepted as an alias for `GOOGLE_GENERATIVE_AI_API_KEY` in
-both embeddings and text generation (`resolveGeminiApiKey`), but the documented
-name above is the one to set.
+`GEMINI_API_KEY` is accepted as an alias for `GOOGLE_GENERATIVE_AI_API_KEY` by
+both the embedding path (`src/server/ingest/embed.ts`) and text generation
+(`resolveGeminiApiKey`), but the documented name above is the one to set.
 
 The committed `.env.example` is the canonical list.
 
@@ -73,8 +81,8 @@ baseline even when `META_API_KEY` is absent (the recording is keyed to it).
   personal owner workspace on first visit; it does not seed papers or runs.
 - The E2B template published in the same E2B team as `E2B_API_KEY`
   (`node scripts/build-e2b-template.mjs`).
-- Vercel environment variables set from `.env.example` (production and preview
-  are configured; see the deployed status above).
+- Vercel environment variables set from `.env.example` for Production and
+  Preview; the current project has them configured.
 
 ## Not fixes, and why
 

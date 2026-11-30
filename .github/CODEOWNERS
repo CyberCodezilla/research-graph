@@ -4,6 +4,8 @@
 # Canvas and UI
 /src/routes/              @frag2win
 /src/components/          @frag2win
+/src/lib/                 @frag2win
+/src/utils/               @frag2win
 /src/data/                @frag2win
 /fixtures/                @frag2win
 
@@ -40,4 +42,4 @@
 /src/server/evaluate-verdict.ts @yashhh-23
 /src/server/branch.ts           @yashhh-23   # repair loop and what-if branch
 /src/server/repair.test.ts      @yashhh-23
-/src/server/notebook.ts         @yashhh-23   # not created yet
+/src/server/notebook.ts         @yashhh-23   # nbformat 4.5 export

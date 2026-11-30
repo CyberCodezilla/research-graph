@@ -55,12 +55,14 @@ The comparison view ships in the UI. The what-if branch that creates Run B (`BRA
 | Organise | Graph builds itself as claim / method / dataset / note nodes with typed, evidenced edges, auditor notes, and persisted edge review |
 | Understand | "Ask across sources" retrieves passages from all three papers and cites them |
 | Experiment | Approval screen → generated script → sandbox run → result node |
-| Learn | What-if child run, comparison, and the strategy table showing which extraction strategy won |
+| Learn | What-if child run, comparison, and the strategy table ranking extraction strategies by score |
 | Share | Notebook export, opened in Colab, plus a workspace JSON export |
 
-### Where the beats stand on 28 November
+### Where the beats stand
 
-| Beat | Backend on `main` | UI on `main` |
+The core beats work end to end. The one product capability still unbuilt is automated strategy selection; the remaining deliverables are the deck and the five-minute video.
+
+| Beat | Backend | UI |
 |---|---|---|
 | Collect | PDF reading order, chunking, embeddings and Firecrawl ingestion all work | For a database workspace, the sources page ingests PDFs and web/repo URLs through the workspace-scoped path and the chunk viewer renders the persisted chunks; the demo workspace renders fixture text |
 | Organise | Claims and edges are extracted and validated against quotes | Canvas renders the persisted graph for a database workspace and the fixture otherwise |
@@ -69,13 +71,13 @@ The comparison view ships in the UI. The what-if branch that creates Run B (`BRA
 | Learn | What-if branch execution and queued Run B adoption work (#62); the seed records per-extraction-run task batches; no automated strategy selection yet | Comparison uses the recorded fixture. The dashboard reads live `agent_tasks` for a database workspace, groups rows per extraction run, and shows the unattributed bucket for older tasks. |
 | Share | Server-side notebook export is built and persisted in `run_artifacts`, and `GET /api/runs/:runId/artifacts` serves it under workspace membership; there is no server-side workspace JSON artifact | Export modal downloads a live run's persisted notebook and artifacts, exports the live workspace graph JSON from `/api/graph`, and builds the demo notebook client-side from the fixture |
 
-The browser connects to the pipeline and workspace APIs: workspace-scoped ingestion, experiment creation, approval, live graph/experiment/strategy reads, and run artifact downloads. Graph write-back (#7) is landed — `projectRunToGraph` in `src/server/pipeline.ts` is called on every terminal run — and production is live at <https://research-graph-sage.vercel.app> (#9 closed). The seed script (#8) is built. The remaining work for the recording is the recording itself.
+The browser connects to the pipeline and workspace APIs: workspace-scoped ingestion, experiment creation, approval, live graph/experiment/strategy reads, note and edge-review writes, and run artifact downloads. Graph write-back (#7) is landed — `projectRunToGraph` in `src/server/pipeline.ts` runs on every terminal run — and production is live at <https://research-graph-sage.vercel.app> (#9 closed). The seed script (#8) is built.
 
 ## Not building
 
 - Multi-user collaboration beyond workspace membership. No live cursors, no presence, no comments.
 - GPU, deep learning, or any experiment that needs more than 2 GB. The executor is scikit-learn on tabular data.
-- Arbitrary research domains. Physics, biology and simulation papers can be ingested and read, but only tabular ML can be *run*. The UI must say so rather than fail quietly.
+- Arbitrary research domains. Physics, biology and simulation papers can be ingested and read, but only tabular ML can be *run*. The UI does not surface that restriction; the new-experiment form offers the one supported tabular template.
 - Running the authors' repository. See [ADR 0001](./adr/0001-generated-script-over-authors-repo.md).
 - A general agent framework. See [ADR 0002](./adr/0002-deterministic-pipeline-over-tool-loop.md).
 - Offline operation. The pipeline calls Gemini and E2B at run time.
@@ -90,4 +92,4 @@ In priority order. Stop at the first one that fails.
 4. Every run in the demo declares its mode and its verdict, and no number shown as measured was typed by hand.
 5. The strategy table shows real task counts.
 
-The browser carries the auth screens (#16), the pipeline SSE and approval client (#20), and guarded `/api/graph`, `/api/workspaces`, `/api/strategies`, `/api/experiments`, `/api/sources` and run-artifact reads. The runner and evaluator satisfy criterion 4 with the hero run's `adapted` mode and arithmetic verdict. Criteria 2 and 3 are met: graph write-back (#7) writes the run/result nodes and the `produced` edge on every terminal run, and production is live at <https://research-graph-sage.vercel.app> (#9 closed). The deployed database is the live E2E workspace built through the product, not a `pnpm seed` replay; a recording that wants the seeded workspace verbatim must run `pnpm seed` against the database it records. The dashboard shows real task counts and per-extraction-run KPIs for a selected database workspace, including failures and an explicit unattributed bucket; the demo workspace still renders fixture rows. Strategy selection remains open.
+The browser carries the auth screens (#16), the pipeline SSE and approval client (#20), and guarded `/api/graph`, `/api/workspaces`, `/api/strategies`, `/api/experiments`, `/api/sources`, note and edge-review writes (`/api/nodes`, `/api/edges`) and run-artifact reads. The runner and evaluator satisfy criterion 4 with the hero run's `adapted` mode and arithmetic verdict. Criteria 2 and 3 are met: graph write-back (#7) writes the run/result nodes and the `produced` edge on every terminal run, and production is live at <https://research-graph-sage.vercel.app> (#9 closed). The deployed database is the live E2E workspace built through the product, not a `pnpm seed` replay; a recording that wants the seeded workspace verbatim must run `pnpm seed` against the database it records. The dashboard shows real task counts and per-extraction-run KPIs for a selected database workspace, including failures and an explicit unattributed bucket; the demo workspace still renders fixture rows. Automated strategy selection remains open: `pickStrategy` does not exist, so the dashboard ranks strategies and marks the best-scoring one without choosing it for the next run.

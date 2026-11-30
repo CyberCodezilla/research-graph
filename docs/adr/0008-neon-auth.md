@@ -13,3 +13,7 @@ The alternative worth considering was Clerk, which has a better sign-in UI and m
 ## Update — 25 November 2026
 
 The first-day verification happened and passed: the local harness exercises sign-in, server identity, refreshed cookies and cookie-less requests, and a live membership check on a disposable Neon branch confirmed 401 for anonymous requests, denial before assignment, access after an explicit row, denial for another workspace, and loss of access when the row is removed. The server-side integration is on `main`. There are still no sign-in screens; that is #16, not an auth-service problem.
+
+## Update — 30 November 2026
+
+The sign-in and sign-up screens landed (#16). Neon Auth remains the only identity provider; `/` sends signed-out visitors with workspace intent to sign-in and shows the public landing page otherwise.
