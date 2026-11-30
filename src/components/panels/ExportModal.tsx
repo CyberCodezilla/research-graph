@@ -14,6 +14,9 @@ import {
   fetchRunArtifactManifest,
 } from '../../utils/artifactClient';
 import { isDatabaseWorkspaceId } from '../../utils/graphClient';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { RegistrationCrosshair } from '../ui/registration-crosshair';
 
 /** The run an export is being made from, when a live database run is active. */
 export interface ExportRunContext {
@@ -143,7 +146,7 @@ function buildReproducibleNotebook(spec = HERO_EXPERIMENT_SPEC_RUN_A) {
       nbformat_minor: 2,
     },
     null,
-    2
+    2,
   );
 }
 
@@ -195,8 +198,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [workspaceDownloading, setWorkspaceDownloading] = useState(false);
 
   const liveRunId = activeRun?.runId ?? null;
-  // A fixture workspace id (for example `research-graph`) is not a database
-  // workspace; it must never be fetched as if it were one.
   const liveWorkspaceId = isDatabaseWorkspaceId(workspaceId) ? workspaceId : null;
   const isDemo = liveRunId === null && liveWorkspaceId === null;
 
@@ -236,7 +237,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     downloadBlob(
       JSON.stringify(rawWorkspace, null, 2),
       'application/json',
-      'researchgraph-workspace.json'
+      'researchgraph-workspace.json',
     );
     onShowToast('Downloaded the demo workspace.json fixture (not a live workspace)');
     onClose();
@@ -246,7 +247,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     downloadBlob(
       buildReproducibleNotebook(),
       'application/x-ipynb+json',
-      'strobl_rf_reproducibility.ipynb'
+      'strobl_rf_reproducibility.ipynb',
     );
     onShowToast('Downloaded the demo reproducible notebook (.ipynb, not a measured run)');
     onClose();
@@ -285,12 +286,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       downloadBlob(
         JSON.stringify(payload, null, 2),
         'application/json',
-        `researchgraph-${liveWorkspaceId}.json`
+        `researchgraph-${liveWorkspaceId}.json`,
       );
       onShowToast('Downloaded the live workspace graph');
     } catch (err) {
       onShowToast(
-        `Could not download the live workspace: ${err instanceof Error ? err.message : String(err)}`
+        `Could not download the live workspace: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
       setWorkspaceDownloading(false);
@@ -304,124 +305,129 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md animate-fade-in font-mono">
-      <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto border border-[var(--border-primary)] bg-[var(--bg-primary)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--border-primary)] p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Export Workspace"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-md animate-fade-in"
+    >
+      <div className="relative w-full max-w-lg max-h-screen overflow-y-auto rounded-specimen border border-border bg-card text-card-foreground shadow-2xl">
+        <RegistrationCrosshair className="absolute -top-1 -left-1 z-10" />
+        <RegistrationCrosshair className="absolute -top-1 -right-1 z-10" />
+        <RegistrationCrosshair className="absolute -bottom-1 -left-1 z-10" />
+        <RegistrationCrosshair className="absolute -bottom-1 -right-1 z-10" />
+
+        <div className="flex items-center justify-between border-b border-border p-4">
           <div>
-            <h3 className="text-sm font-bold text-[var(--text-primary)] uppercase">
+            <h3 className="font-serif text-lg font-semibold tracking-tight text-foreground">
               Export Workspace
             </h3>
-            <p className="text-[10px] text-[var(--text-dim)] font-sans mt-0.5">
+            <p className="text-xs font-mono text-muted-foreground mt-0.5">
               {runLabel
                 ? `Run artifacts for ${runLabel}`
-                : isDemo ? 'Demo fixture export' : 'Export the current workspace graph'}
+                : isDemo
+                  ? 'Demo fixture export'
+                  : 'Export the current workspace graph'}
             </p>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1 text-[var(--text-dim)] hover:text-[var(--text-primary)] transition"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label="Close export modal">
+            <X className="size-4" />
+          </Button>
         </div>
 
-        <div className="p-5 space-y-3">
+        <div className="p-5 space-y-3.5">
           {isDemo ? (
             <>
-              <div className="border border-amber-500/30 bg-amber-950/10 px-3 py-2 text-[10px] text-amber-200/90 font-sans">
-                Demo mode: the notebook and workspace JSON below come from
-                <code className="mx-1">fixtures/</code>, not from a run row. Open a live
-                experiment to export its persisted notebook and artifacts.
+              <div className="rounded-specimen border border-status-warn/40 border-l-4 border-l-status-warn bg-status-warn/10 px-3 py-2 text-xs text-foreground">
+                Demo mode: files below come from <code className="font-mono">fixtures/</code>. Open
+                a live experiment to export persisted run artifacts.
               </div>
 
-              {/* Option 1: Jupyter Notebook */}
-              <div className="flex items-center justify-between p-3.5 border border-[var(--border-primary)] bg-[var(--card-bg)] hover:border-[var(--border-secondary)] transition gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-10 border border-[#f97316] bg-[#f97316]/10 text-[#f97316] flex items-center justify-center font-bold text-xs flex-shrink-0">
-                    IPYNB
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      Demo Reproducibility Notebook
+              <div className="border border-border rounded-specimen divide-y divide-border bg-secondary/25">
+                {/* Option 1: Jupyter Notebook */}
+                <div className="flex items-center justify-between p-3.5 gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex size-10 items-center justify-center rounded-specimen border border-brand/40 bg-brand-muted text-brand font-mono font-bold text-xs shrink-0">
+                      IPYNB
                     </div>
-                    <div className="text-[10px] text-[var(--text-dim)] font-sans mt-0.5">
-                      Fixture specification · not a measured run
+                    <div>
+                      <div className="text-sm font-semibold text-foreground">
+                        Demo Reproducibility Notebook
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        Fixture specification · not a measured run
+                      </div>
                     </div>
                   </div>
+                  <Button size="sm" onClick={handleDownloadNotebook}>
+                    <Download className="size-3.5" />
+                    <span>Export</span>
+                  </Button>
                 </div>
-                <button
-                  onClick={handleDownloadNotebook}
-                  className="px-3 py-1.5 bg-[#f97316] text-black font-bold text-xs hover:bg-[#ea580c] transition flex items-center gap-1"
-                >
-                  <Download className="h-3 w-3" />
-                  <span>Export</span>
-                </button>
-              </div>
 
-              {/* Option 2: Workspace JSON */}
-              <div className="flex items-center justify-between p-3.5 border border-[var(--border-primary)] bg-[var(--card-bg)] hover:border-[var(--border-secondary)] transition gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-9 h-10 border border-sky-400 bg-sky-950/30 text-sky-400 flex items-center justify-center font-bold text-xs flex-shrink-0">
-                    JSON
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-[var(--text-primary)]">
-                      Workspace JSON Fixture
+                {/* Option 2: Workspace JSON */}
+                <div className="flex items-center justify-between p-3.5 gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="flex size-10 items-center justify-center rounded-specimen border border-border bg-background text-foreground font-mono font-bold text-xs shrink-0">
+                      JSON
                     </div>
-                    <div className="text-[10px] text-[var(--text-dim)] font-sans mt-0.5">
-                      Complete demo graph: sources, claims, methods, datasets, runs
+                    <div>
+                      <div className="text-sm font-semibold text-foreground">
+                        Workspace JSON Fixture
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        Complete demo graph: sources, claims, methods, runs
+                      </div>
                     </div>
                   </div>
+                  <Button variant="outline" size="sm" onClick={handleDownloadJson}>
+                    <Download className="size-3.5" />
+                    <span>Export</span>
+                  </Button>
                 </div>
-                <button
-                  onClick={handleDownloadJson}
-                  className="px-3 py-1.5 border border-[var(--border-primary)] bg-[var(--bg-surface)] hover:text-[#f97316] transition text-xs font-mono flex items-center gap-1"
-                >
-                  <Download className="h-3 w-3" />
-                  <span>Export</span>
-                </button>
               </div>
             </>
           ) : (
             <>
               {!liveRunId && (
-                <p className="text-xs text-[var(--text-dim)]">
-                  To download a notebook, select Export run artifacts on a run in Experiments.
+                <p className="text-xs text-muted-foreground">
+                  Select Export run artifacts on a completed run in Experiments to download a
+                  notebook.
                 </p>
               )}
               {isLoading && (
-                <div className="flex items-center gap-2 border border-[var(--border-primary)] bg-[var(--card-bg)] p-3 text-xs text-[var(--text-dim)]">
-                  <Loader2 className="h-4 w-4 animate-spin text-[#f97316]" />
+                <div className="flex items-center gap-2 rounded-specimen border border-border bg-secondary/30 p-3 text-xs text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin text-brand" />
                   <span>Loading artifact manifest for {liveRunId}…</span>
                 </div>
               )}
 
               {error && (
-                <div className="flex items-center gap-2 border border-red-500/40 bg-red-950/20 p-3 text-xs text-red-300">
-                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
+                <div className="flex items-center gap-2 rounded-specimen border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
+                  <AlertCircle className="size-4 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
 
               {manifest && (
-                <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-3 text-[10px] text-[var(--text-dim)] space-y-1">
-                  <div className="flex justify-between gap-3">
+                <div className="rounded-specimen border border-border bg-secondary/25 divide-y divide-border text-xs font-mono text-muted-foreground">
+                  <div className="flex justify-between items-center gap-3 px-3.5 py-2">
                     <span>Status</span>
-                    <span className="text-[var(--text-primary)] font-bold uppercase">
+                    <Badge variant={manifest.verdict === 'match' ? 'success' : 'secondary'}>
                       {manifest.status}
                       {manifest.verdict ? ` · ${manifest.verdict}` : ''}
-                    </span>
+                    </Badge>
                   </div>
-                  <div className="flex justify-between gap-3">
+                  <div className="flex justify-between gap-3 px-3.5 py-2 tabular-nums">
                     <span>Attempt</span>
-                    <span className="text-[var(--text-primary)]">
+                    <span className="text-foreground">
                       {manifest.attempt}
-                      {manifest.parentRunId ? ' · repaired from a failed attempt' : ''}
+                      {manifest.parentRunId ? ' · repaired from failed attempt' : ''}
                     </span>
                   </div>
-                  <div className="flex justify-between gap-3">
+                  <div className="flex justify-between gap-3 px-3.5 py-2">
                     <span>Run</span>
-                    <span className="text-[var(--text-primary)] truncate" title={manifest.runId}>
+                    <span className="text-foreground truncate" title={manifest.runId}>
                       {manifest.runId}
                     </span>
                   </div>
@@ -429,72 +435,67 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               )}
 
               {manifest && notebook && (
-                <div className="p-3.5 border border-[var(--border-primary)] bg-[var(--card-bg)] space-y-2">
+                <div className="rounded-specimen border border-border bg-secondary/25 p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-10 border border-[#f97316] bg-[#f97316]/10 text-[#f97316] flex items-center justify-center font-bold text-xs flex-shrink-0">
+                      <div className="flex size-10 items-center justify-center rounded-specimen border border-brand/40 bg-brand-muted text-brand font-mono font-bold text-xs shrink-0">
                         IPYNB
                       </div>
                       <div>
-                        <div className="text-xs font-bold text-[var(--text-primary)]">
+                        <div className="text-sm font-semibold text-foreground">
                           Reproducibility Notebook
                         </div>
-                        <div className="text-[10px] text-[var(--text-dim)] font-sans mt-0.5">
-                          nbformat 4.5 · built from this run&apos;s frozen spec and environment
+                        <div className="text-xs text-muted-foreground mt-0.5">
+                          nbformat 4.5 · built from frozen spec and environment
                         </div>
                       </div>
                     </div>
-                    <button
-                      onClick={() => handleDownloadLiveArtifact(notebook)}
-                      className="px-3 py-1.5 bg-[#f97316] text-black font-bold text-xs hover:bg-[#ea580c] transition flex items-center gap-1"
-                    >
-                      <Download className="h-3 w-3" />
+                    <Button size="sm" onClick={() => handleDownloadLiveArtifact(notebook)}>
+                      <Download className="size-3.5" />
                       <span>Download</span>
-                    </button>
+                    </Button>
                   </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-[var(--border-primary)] pt-2">
-                    <span className="text-[10px] text-[var(--text-dim)] font-sans">
-                      Colab-compatible. Download, then File → Upload notebook.
+                  <div className="flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                    <span className="text-xs text-muted-foreground">
+                      Colab-compatible: download, then File → Upload notebook.
                     </span>
-                    <button
-                      onClick={handleOpenColab}
-                      className="px-2.5 py-1 border border-[var(--border-primary)] bg-[var(--bg-surface)] hover:text-[#f97316] transition text-[10px] flex items-center gap-1"
-                    >
-                      <ExternalLink className="h-3 w-3" />
+                    <Button variant="outline" size="xs" onClick={handleOpenColab}>
+                      <ExternalLink className="size-3" />
                       <span>Open Colab</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}
 
               {manifest && !notebook && !isLoading && (
-                <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-3 text-[11px] text-[var(--text-dim)] font-sans">
-                  This run has no persisted notebook. A notebook is written for a
-                  successful run, including a successful repaired run.
+                <div className="rounded-specimen border border-border bg-secondary/25 p-3 text-xs text-muted-foreground">
+                  No persisted notebook for this run. Notebooks are written for successful runs.
                 </div>
               )}
 
               {manifest && manifest.artifacts.length > 0 && (
-                <div className="border border-[var(--border-primary)] bg-[var(--card-bg)]">
-                  <div className="border-b border-[var(--border-primary)] px-3 py-2 text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
+                <div className="rounded-specimen border border-border bg-secondary/20 overflow-hidden">
+                  <div className="border-b border-border px-3 py-2 text-xs font-mono uppercase tracking-wider text-muted-foreground">
                     Run artifacts
                   </div>
-                  <ul className="divide-y divide-[var(--border-primary)]">
+                  <ul className="divide-y divide-border">
                     {manifest.artifacts.map((artifact) => (
                       <li
                         key={artifact.id}
-                        className="flex items-center justify-between gap-3 px-3 py-2"
+                        className="flex items-center justify-between gap-3 px-3 py-2.5"
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-[11px] text-[var(--text-primary)]">
+                          <div className="truncate text-xs font-medium text-foreground">
                             {artifactLabel(artifact)}
                           </div>
-                          <div className="text-[9px] text-[var(--text-dim)]">
+                          <div className="text-xs font-mono text-muted-foreground tabular-nums">
                             {artifact.kind} · {formatBytes(artifact.bytes)}
                             {artifact.hasContent ? '' : ' · metadata only'}
                           </div>
                         </div>
-                        <button
+                        <Button
+                          variant="outline"
+                          size="xs"
                           onClick={() => handleDownloadLiveArtifact(artifact)}
                           disabled={!artifact.hasContent}
                           title={
@@ -502,40 +503,38 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                               ? undefined
                               : 'This artifact has metadata but no stored bytes'
                           }
-                          className="shrink-0 px-2.5 py-1 border border-[var(--border-primary)] bg-[var(--bg-surface)] hover:text-[#f97316] transition text-[10px] flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                         >
-                          <Download className="h-3 w-3" />
+                          <Download className="size-3" />
                           <span>Download</span>
-                        </button>
+                        </Button>
                       </li>
                     ))}
                   </ul>
                 </div>
               )}
 
-              <div className="flex items-center justify-between p-3.5 border border-[var(--border-primary)] bg-[var(--card-bg)] gap-3">
+              <div className="flex items-center justify-between rounded-specimen border border-border bg-secondary/30 p-3.5 gap-3">
                 <div>
-                  <div className="text-xs font-bold text-[var(--text-primary)]">
-                    Workspace JSON
-                  </div>
-                  <div className="text-[10px] text-[var(--text-dim)] font-sans mt-0.5">
+                  <div className="text-sm font-semibold text-foreground">Workspace JSON</div>
+                  <div className="text-xs text-muted-foreground mt-0.5">
                     {liveWorkspaceId
                       ? 'Live graph rows for this workspace'
                       : 'No live database workspace selected'}
                   </div>
                 </div>
-                <button
+                <Button
+                  variant="outline"
+                  size="sm"
                   onClick={handleDownloadLiveWorkspace}
                   disabled={!liveWorkspaceId || workspaceDownloading}
-                  className="px-3 py-1.5 border border-[var(--border-primary)] bg-[var(--bg-surface)] hover:text-[#f97316] transition text-xs font-mono flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {workspaceDownloading ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <Loader2 className="size-3.5 animate-spin" />
                   ) : (
-                    <Download className="h-3 w-3" />
+                    <Download className="size-3.5" />
                   )}
                   <span>Export</span>
-                </button>
+                </Button>
               </div>
             </>
           )}

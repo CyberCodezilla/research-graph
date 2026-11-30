@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, getStraightPath } from '@xyflow/react';
 import type { EdgeProps } from '@xyflow/react';
 import { useTheme } from '../../context/ThemeContext';
+import { cn } from '../../lib/utils';
 
 export const CustomEvidenceEdge: React.FC<EdgeProps> = ({
   id,
@@ -78,15 +79,13 @@ export const CustomEvidenceEdge: React.FC<EdgeProps> = ({
   if (relation === 'derived_from') displayLabel = 'what-if';
   if (relation === 'contradicts') displayLabel = 'contradicts';
 
-  // In Memory Graph mode: only show edge label pill if specifically hovered or individually selected.
-  // In Cards mode: show label when lineage active or hovered.
   const showEdgeBadge = isMemoryMode
     ? isEdgeHovered || selected
     : isLineageActive || isEdgeHovered || selected;
 
   return (
     <g
-      className="react-flow__edge-group cursor-pointer"
+      className="cursor-pointer"
       onMouseEnter={() => setIsEdgeHovered(true)}
       onMouseLeave={() => setIsEdgeHovered(false)}
       onClick={() => {
@@ -104,7 +103,7 @@ export const CustomEvidenceEdge: React.FC<EdgeProps> = ({
         className="cursor-pointer"
       />
 
-      {/* Main Solid Edge Connection (Simple, Clean, and Solid - Zero Flashing Animations) */}
+      {/* Main Solid Edge Connection */}
       <BaseEdge
         id={id}
         path={edgePath}
@@ -116,14 +115,14 @@ export const CustomEvidenceEdge: React.FC<EdgeProps> = ({
           strokeWidth: isLineageActive
             ? 2.0
             : isMemoryMode
-            ? 1.2
-            : linkThickness,
+              ? 1.2
+              : linkThickness,
           opacity: isDimmed ? 0.05 : isLineageActive ? 0.95 : isMemoryMode ? 0.35 : 0.75,
           transition: 'stroke 0.2s ease, stroke-width 0.2s ease, opacity 0.2s ease',
         }}
       />
 
-      {/* Interactive Relation Pill / Label (Only shown on edge hover/selection to avoid crowding) */}
+      {/* Interactive Relation Specimen Tag */}
       {showEdgeBadge && (
         <EdgeLabelRenderer>
           <div
@@ -133,7 +132,7 @@ export const CustomEvidenceEdge: React.FC<EdgeProps> = ({
               pointerEvents: 'all',
               zIndex: 35,
             }}
-            className="nodrag nopan cursor-pointer select-none animate-fade-in"
+            className="nodrag nopan cursor-pointer select-none"
             onClick={(e) => {
               e.stopPropagation();
               if (data?.onSelectEdge && typeof data.onSelectEdge === 'function') {
@@ -142,15 +141,16 @@ export const CustomEvidenceEdge: React.FC<EdgeProps> = ({
             }}
           >
             <div
-              className={`flex items-center gap-1 font-mono text-[9px] px-2 py-0.5 rounded-none shadow-xl border transition-all duration-150 ${
+              className={cn(
+                'flex items-center gap-1.5 font-mono text-xs px-2 py-0.5 rounded-specimen shadow-lg border transition-colors duration-150',
                 isLineageActive || isEdgeHovered
-                  ? 'bg-[var(--bg-surface)] text-[#f97316] border-[#f97316] ring-1 ring-[#f97316]/40'
-                  : 'bg-[var(--bg-surface)] text-[var(--text-muted)] border-[var(--border-primary)]'
-              }`}
+                  ? 'bg-card text-brand border-brand ring-1 ring-brand/40'
+                  : 'bg-card text-muted-foreground border-border',
+              )}
             >
               <span className="uppercase tracking-wider font-semibold">{displayLabel}</span>
               {confidence && (
-                <span className="text-[8px] opacity-80 font-mono text-[var(--text-dim)]">
+                <span className="opacity-80 font-mono text-muted-foreground tabular-nums">
                   {Math.round(confidence * 100)}%
                 </span>
               )}

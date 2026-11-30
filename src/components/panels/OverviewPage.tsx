@@ -1,14 +1,21 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import NumberFlow, { NumberFlowGroup } from '@number-flow/react';
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
   FileText,
   Loader2,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
-import { DEMO_SOURCES, DEMO_NODES } from '../../data/demoWorkspace';
+import {
+  DEMO_EDGES,
+  DEMO_NODES,
+  DEMO_SOURCES,
+  DEMO_STRATEGIES,
+} from '../../data/demoWorkspace';
 import {
   buildWorkspaceActivity,
   flattenRunArtifacts,
@@ -18,6 +25,19 @@ import {
   type OverviewExperimentRow,
   type OverviewSourceRow,
 } from '../../utils/overviewClient';
+import { Button } from '../ui/button';
+import { Badge } from '../ui/badge';
+import { RegistrationCrosshair } from '../ui/registration-crosshair';
+import { BarChart } from '../dither-kit/bar-chart';
+import { Bar } from '../dither-kit/bar';
+import { Grid } from '../dither-kit/grid';
+import { XAxis } from '../dither-kit/x-axis';
+import { YAxis } from '../dither-kit/y-axis';
+import { Legend } from '../dither-kit/legend';
+import { BlockLegend } from '../dither-kit/block-legend';
+import { Sparkline } from '../dither-kit/sparkline';
+import { Tooltip as ChartTooltip } from '../dither-kit/tooltip';
+import { cn } from '../../lib/utils';
 
 interface OverviewPageProps {
   onOpenGraph: () => void;
@@ -40,204 +60,350 @@ function formatDate(value: string | null): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
 }
 
-const padCount = (value: number): string => String(value).padStart(2, '0');
+function useMounted(): boolean {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+  return mounted;
+}
 
 const ACTIVITY_DOT: Record<'emerald' | 'orange', string> = {
-  emerald: 'bg-emerald-400 shadow-[0_0_8px_#34d399]',
-  orange: 'bg-[#f97316]',
+  emerald: 'bg-status-ok',
+  orange: 'bg-brand',
 };
 
-export const OverviewPage: React.FC<OverviewPageProps> = ({ onOpenGraph, workspaceId, isLive }) => {
+const FIXTURE_CHART_CONFIG = {
+  count: { label: 'Fixture Counts', color: 'orange' as const },
+};
+
+const LIVE_VERDICT_CONFIG = {
+  matched: { label: 'Matched', color: 'green' as const },
+  mismatched: { label: 'Mismatch / Fail', color: 'red' as const },
+  pending: { label: 'Pending', color: 'orange' as const },
+};
+
+const KpiSparkSlot: React.FC<{
+  mounted: boolean;
+  data: number[];
+  color: 'orange' | 'green' | 'blue';
+  caption: string;
+  emptyLabel: string;
+}> = ({ mounted, data, color, caption, emptyLabel }) => {
+  if (data.length < 2) {
+    return (
+      <div className="mt-3 pt-2 border-t border-border/70 flex items-center justify-between font-mono text-xs text-dim">
+        <span>{emptyLabel}</span>
+        <span>—</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-3 space-y-1.5">
+      <div className="h-9 w-full border-b border-border/70">
+        {mounted && <Sparkline data={data} color={color} variant="gradient" className="h-9 w-full" />}
+      </div>
+      <div className="font-mono text-xs text-muted-foreground">{caption}</div>
+    </div>
+  );
+};
+
+export const OverviewPage: React.FC<OverviewPageProps> = ({
+  onOpenGraph,
+  workspaceId,
+  isLive,
+}) => {
   if (!isLive) return <DemoOverviewPage onOpenGraph={onOpenGraph} />;
   return <LiveOverviewPage workspaceId={workspaceId} onOpenGraph={onOpenGraph} />;
 };
 
 /** The intentional offline demo. Never presented as measured run output. */
 const DemoOverviewPage: React.FC<{ onOpenGraph: () => void }> = ({ onOpenGraph }) => {
-  const sourceCount = padCount(DEMO_SOURCES.length);
-  const claimCount = padCount(DEMO_NODES.filter((n) => n.type === 'claim').length);
-  const runCount = padCount(DEMO_NODES.filter((n) => n.type === 'run').length);
+  const mounted = useMounted();
+  const sourceCount = DEMO_SOURCES.length;
+  const claimCount = DEMO_NODES.filter((n) => n.type === 'claim').length;
+  const runCount = DEMO_NODES.filter((n) => n.type === 'run').length;
+  const resultCount = DEMO_NODES.filter((n) => n.type === 'result').length;
+
+  const sourcePageSeries = useMemo(
+    () => DEMO_SOURCES.map((source) => source.pages ?? 1),
+    [],
+  );
+  const claimConfSeries = useMemo(
+    () =>
+      DEMO_EDGES.filter((edge) => typeof edge.confidence === 'number').map((edge) =>
+        Math.round((edge.confidence ?? 0) * 100),
+      ),
+    [],
+  );
+  const strategyAttemptSeries = useMemo(
+    () => DEMO_STRATEGIES.map((strategy) => strategy.attempts),
+    [],
+  );
+
+  const fixtureChartData = useMemo(
+    () => [
+      { stage: 'Sources', count: sourceCount },
+      { stage: 'Claims', count: claimCount },
+      { stage: 'Runs', count: runCount },
+      { stage: 'Results', count: resultCount },
+    ],
+    [sourceCount, claimCount, runCount, resultCount],
+  );
+
+  const totalFixtureNodes = sourceCount + claimCount + runCount + resultCount;
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-      <div className="border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200 font-sans">
-        <strong className="font-bold">Demo fixture · not measured.</strong> The counts, activity
-        and artifacts below come from <span className="font-mono">fixtures/workspace.json</span>,
-        not from a database workspace.
+    <div className="mx-auto max-w-7xl p-6 space-y-6 animate-fade-in">
+      {/* Editorial Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-foreground">
+              Workspace Overview
+            </h1>
+            <Badge variant="warning">Demo Fixture · Not Measured</Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Seeded graph counts and claim lineage from{' '}
+            <code className="font-mono text-xs text-foreground">fixtures/workspace.json</code>.
+          </p>
+        </div>
+
+        <Button size="sm" onClick={onOpenGraph}>
+          <span>Open Research Graph</span>
+          <ArrowRight className="size-4" />
+        </Button>
       </div>
 
-      {/* 3 KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-            RESEARCH SOURCES
-          </div>
-          <div className="text-3xl font-extrabold text-[var(--text-primary)] my-2">
-            {sourceCount}
-          </div>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            Configured in workspace
-          </div>
-        </div>
+      {/* Primary Architectural Instrument Grid */}
+      <div className="relative border border-border bg-card rounded-specimen">
+        <RegistrationCrosshair className="absolute -top-1 -left-1 z-10" />
+        <RegistrationCrosshair className="absolute -top-1 -right-1 z-10" />
+        <RegistrationCrosshair className="absolute -bottom-1 -left-1 z-10" />
+        <RegistrationCrosshair className="absolute -bottom-1 -right-1 z-10" />
 
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-            EVIDENCE-BACKED CLAIMS
-          </div>
-          <div className="text-3xl font-extrabold text-[#f97316] my-2">
-            {claimCount}
-          </div>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            Evidence-grounded claims
-          </div>
-        </div>
+        {/* Row 1: KPI Strip */}
+        <NumberFlowGroup>
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-border border-b border-border">
+            <div className="p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                  Research Sources
+                </span>
+                <span className="font-mono text-xs text-dim">Fixture counts</span>
+              </div>
+              <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-foreground tabular-nums">
+                <NumberFlow
+                  value={sourceCount}
+                  format={{ minimumIntegerDigits: 2 }}
+                  respectMotionPreference
+                  willChange
+                />
+              </div>
+              <KpiSparkSlot
+                mounted={mounted}
+                data={sourcePageSeries}
+                color="blue"
+                caption="Fixture counts · pages per paper"
+                emptyLabel="Fixture counts"
+              />
+            </div>
 
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-            EXPERIMENT RUNS
+            <div className="p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                  Evidence-Backed Claims
+                </span>
+                <span className="font-mono text-xs text-dim">Fixture counts</span>
+              </div>
+              <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-brand tabular-nums">
+                <NumberFlow
+                  value={claimCount}
+                  format={{ minimumIntegerDigits: 2 }}
+                  respectMotionPreference
+                  willChange
+                />
+              </div>
+              <KpiSparkSlot
+                mounted={mounted}
+                data={claimConfSeries}
+                color="orange"
+                caption="Fixture counts · edge confidence %"
+                emptyLabel="Fixture counts"
+              />
+            </div>
+
+            <div className="p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                  Experiment Runs
+                </span>
+                <span className="font-mono text-xs text-dim">Fixture counts</span>
+              </div>
+              <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-foreground tabular-nums">
+                <NumberFlow
+                  value={runCount}
+                  format={{ minimumIntegerDigits: 2 }}
+                  respectMotionPreference
+                  willChange
+                />
+              </div>
+              <KpiSparkSlot
+                mounted={mounted}
+                data={strategyAttemptSeries}
+                color="green"
+                caption="Fixture counts · recorded attempts"
+                emptyLabel="Fixture counts"
+              />
+            </div>
           </div>
-          <div className="text-3xl font-extrabold text-[var(--text-primary)] my-2">
-            {runCount}
+        </NumberFlowGroup>
+
+        {/* Row 2: Flush DitherKit Composition Chart + Primary Research Question */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-border">
+          <div className="lg:col-span-7 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 font-sans text-base font-semibold text-foreground">
+                  <BarChart3 className="size-4 text-brand" />
+                  <span>Fixture Composition</span>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Entity breakdown from Strobl et al. (2007) offline fixture.
+                </p>
+              </div>
+              <Badge variant="outline">Seeded Counts</Badge>
+            </div>
+
+            <div className="relative h-56 w-full pt-1">
+              {mounted && (
+                <BarChart
+                  data={fixtureChartData}
+                  config={FIXTURE_CHART_CONFIG}
+                  margins={{ top: 24, right: 12, bottom: 26, left: 32 }}
+                  className="h-56 w-full"
+                >
+                  <Grid horizontal />
+                  <XAxis dataKey="stage" />
+                  <YAxis tickCount={4} />
+                  <Bar dataKey="count" variant="gradient" isClickable />
+                  <Legend isClickable />
+                  <ChartTooltip labelKey="stage" />
+                </BarChart>
+              )}
+            </div>
+
+            <div className="border-t border-border pt-3">
+              <BlockLegend
+                config={FIXTURE_CHART_CONFIG}
+                values={{ count: totalFixtureNodes }}
+                valueFormatter={(v) => `${v} nodes`}
+              />
+            </div>
           </div>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            Adapted reproduction mode
+
+          <div className="lg:col-span-5 p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <div className="space-y-4">
+              <div className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                Primary Research Question
+              </div>
+              <h2 className="font-serif text-xl font-semibold leading-snug text-foreground">
+                Does impurity-based feature importance overvalue high-cardinality noise features?
+              </h2>
+              <p className="text-sm text-muted-foreground leading-relaxed">
+                Compares Gini impurity against permutation importance on an augmented benchmark from
+                Strobl et al. (2007).
+              </p>
+
+              <div className="border-t border-border divide-y divide-border text-sm">
+                <div className="py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Evidence edge linked</span>
+                  <Badge variant="secondary">Seeded</Badge>
+                </div>
+                <div className="py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Experiment specification</span>
+                  <Badge variant="outline">Spec</Badge>
+                </div>
+              </div>
+            </div>
+
+            <Button className="w-full" onClick={onOpenGraph}>
+              <span>Inspect Evidence Graph</span>
+              <ArrowRight className="size-4" />
+            </Button>
           </div>
         </div>
       </div>
 
-      {/* Grid 2: Workspace Activity & Research Question */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Workspace Activity Timeline */}
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-6 space-y-4">
-          <div className="text-xs uppercase font-bold text-[var(--text-primary)] tracking-wide">
-            Workspace activity
-          </div>
-          <div className="space-y-3 pt-1">
-            <div className="flex items-start gap-3 border-b border-[var(--border-primary)] pb-3">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 mt-1 shadow-[0_0_8px_#34d399]" />
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-[var(--text-primary)] font-semibold">
-                  Evidence edge linked
-                </div>
-                <div className="text-[11px] text-[var(--text-dim)]">
-                  Strobl et al. 2007 supports Gini bias claim
-                </div>
-              </div>
-              <span className="badge-solid-white !text-[8px] rounded-none">
-                SEEDED
-              </span>
-            </div>
-
-            <div className="flex items-start gap-3 border-b border-[var(--border-primary)] pb-3">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 mt-1" />
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-[var(--text-primary)] font-semibold">
-                  Experiment plan configured
-                </div>
-                <div className="text-[11px] text-[var(--text-dim)]">
-                  Permutation importance · adapted specification
-                </div>
-              </div>
-              <span className="badge-solid-white !text-[8px] rounded-none">
-                SPEC
-              </span>
-            </div>
-
-            <div className="flex items-start gap-3">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#f97316] mt-1" />
-              <div className="flex-1 min-w-0">
-                <div className="text-xs text-[var(--text-primary)] font-semibold">
-                  Three sources configured
-                </div>
-                <div className="text-[11px] text-[var(--text-dim)]">
-                  PDF extraction and chunking specification
-                </div>
-              </div>
-              <span className="badge-solid-white !text-[8px] rounded-none">
-                SEEDED
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Research Question Card */}
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-6 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <div className="text-xs uppercase font-bold text-[var(--text-primary)] tracking-wide">
-              Research question
-            </div>
-            <h2 className="text-base font-bold text-[var(--text-primary)] leading-snug">
-              Does impurity-based feature importance overvalue high-cardinality noise features?
-            </h2>
-            <p className="text-xs text-[var(--text-muted)] leading-relaxed font-sans">
-              The workspace investigates a core reproducibility claim from the random forest literature (Strobl et al. 2007) and compares standard Gini impurity importance against permutation importance on an augmented OpenML benchmark.
+      {/* Seeded Artifacts Ledger */}
+      <div className="border border-border bg-card rounded-specimen overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/30 px-6 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Seeded Workspace Artifacts</h2>
+            <p className="text-sm text-muted-foreground">
+              Illustrative entries from the offline preview fixture.
             </p>
           </div>
-
-          <button
-            onClick={onOpenGraph}
-            className="flex items-center justify-center gap-2 w-full py-2.5 bg-[#f97316] text-black font-bold text-xs hover:bg-[#ea580c] transition shadow-md mt-2"
-          >
-            <span>Open research graph</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          <Badge variant="outline">3 entries</Badge>
         </div>
-      </div>
 
-      {/* Recent Artifacts Table */}
-      <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-6 space-y-4">
-        <div className="text-xs uppercase font-bold text-[var(--text-primary)] tracking-wide">
-          Recent artifacts
-        </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-[var(--border-primary)] text-[10px] text-[var(--text-dim)] uppercase tracking-wider">
-                <th className="pb-2">ARTIFACT</th>
-                <th className="pb-2">TYPE</th>
-                <th className="pb-2">STATUS</th>
-                <th className="pb-2 text-right">UPDATED</th>
+              <tr className="border-b border-border font-mono text-xs text-muted-foreground uppercase tracking-wider bg-secondary/20">
+                <th className="px-6 py-3 font-medium">Artifact</th>
+                <th className="px-6 py-3 font-medium">Type</th>
+                <th className="px-6 py-3 font-medium">Status</th>
+                <th className="px-6 py-3 font-medium text-right">Origin</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--border-primary)]">
-              <tr className="hover:bg-[var(--bg-surface-hover)]">
-                <td className="py-3 font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                  <FileText className="h-3.5 w-3.5 text-sky-400" />
-                  <span>Strobl et al. 2007</span>
+            <tbody className="divide-y divide-border">
+              <tr className="hover:bg-surface-hover transition-colors">
+                <td className="px-6 py-3.5 font-medium text-foreground">
+                  <div className="flex items-center gap-2.5">
+                    <FileText className="size-4 text-muted-foreground shrink-0" />
+                    <span>Strobl et al. 2007</span>
+                  </div>
                 </td>
-                <td className="py-3 text-[var(--text-muted)]">Source Paper</td>
-                <td className="py-3">
-                  <span className="badge-solid-white !text-[8px] rounded-none">
-                    SEEDED
-                  </span>
+                <td className="px-6 py-3.5 text-muted-foreground">Source Paper</td>
+                <td className="px-6 py-3.5">
+                  <Badge variant="secondary">Seeded</Badge>
                 </td>
-                <td className="py-3 text-right text-[var(--text-dim)]">Seeded</td>
+                <td className="px-6 py-3.5 text-right font-mono text-xs text-muted-foreground">
+                  Fixture
+                </td>
               </tr>
-              <tr className="hover:bg-[var(--bg-surface-hover)]">
-                <td className="py-3 font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                  <ShieldCheck className="h-3.5 w-3.5 text-[#f97316]" />
-                  <span>Gini importance bias</span>
+              <tr className="hover:bg-surface-hover transition-colors">
+                <td className="px-6 py-3.5 font-medium text-foreground">
+                  <div className="flex items-center gap-2.5">
+                    <ShieldCheck className="size-4 text-brand shrink-0" />
+                    <span>Gini importance bias</span>
+                  </div>
                 </td>
-                <td className="py-3 text-[var(--text-muted)]">Claim</td>
-                <td className="py-3">
-                  <span className="badge-solid-white !text-[8px] rounded-none">
-                    SEEDED
-                  </span>
+                <td className="px-6 py-3.5 text-muted-foreground">Claim</td>
+                <td className="px-6 py-3.5">
+                  <Badge variant="secondary">Seeded</Badge>
                 </td>
-                <td className="py-3 text-right text-[var(--text-dim)]">Seeded</td>
+                <td className="px-6 py-3.5 text-right font-mono text-xs text-muted-foreground">
+                  Fixture
+                </td>
               </tr>
-              <tr className="hover:bg-[var(--bg-surface-hover)]">
-                <td className="py-3 font-semibold text-[var(--text-primary)] flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Run B — permutation</span>
+              <tr className="hover:bg-surface-hover transition-colors">
+                <td className="px-6 py-3.5 font-medium text-foreground">
+                  <div className="flex items-center gap-2.5">
+                    <CheckCircle2 className="size-4 text-status-ok shrink-0" />
+                    <span>Run B — permutation</span>
+                  </div>
                 </td>
-                <td className="py-3 text-[var(--text-muted)]">Experiment Run</td>
-                <td className="py-3">
-                  <span className="border border-[var(--border-primary)] bg-[var(--bg-surface)] text-[var(--text-dim)] text-[8px] px-1.5 py-0.5">
-                    SPEC
-                  </span>
+                <td className="px-6 py-3.5 text-muted-foreground">Experiment Run</td>
+                <td className="px-6 py-3.5">
+                  <Badge variant="outline">Spec</Badge>
                 </td>
-                <td className="py-3 text-right text-[var(--text-dim)]">Template</td>
+                <td className="px-6 py-3.5 text-right font-mono text-xs text-muted-foreground">
+                  Template
+                </td>
               </tr>
             </tbody>
           </table>
@@ -345,12 +511,12 @@ function normalizeExperiments(data: unknown): OverviewExperimentRow[] {
   });
 }
 
-function verdictTone(verdict: string | null): string {
-  if (verdict === 'match') return 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10';
-  if (verdict === 'mismatch' || verdict === 'failed') {
-    return 'text-red-300 border-red-500/40 bg-red-500/10';
-  }
-  return 'text-amber-200 border-amber-500/40 bg-amber-500/10';
+function verdictBadgeVariant(
+  verdict: string | null,
+): 'success' | 'destructive' | 'warning' {
+  if (verdict === 'match') return 'success';
+  if (verdict === 'mismatch' || verdict === 'failed') return 'destructive';
+  return 'warning';
 }
 
 const ARTIFACT_ROW_LIMIT = 8;
@@ -364,6 +530,7 @@ const LiveOverviewPage: React.FC<{ workspaceId: string; onOpenGraph: () => void 
   workspaceId,
   onOpenGraph,
 }) => {
+  const mounted = useMounted();
   const [state, setState] = useState<LiveOverviewState>(() => ({
     workspaceId,
     status: 'loading',
@@ -420,7 +587,6 @@ const LiveOverviewPage: React.FC<{ workspaceId: string; onOpenGraph: () => void 
     };
   }, [workspaceId, revision]);
 
-  // A state tagged with another workspace is stale; render loading, never it.
   const live = state.workspaceId === workspaceId ? state : null;
   const status = live?.status ?? 'loading';
 
@@ -442,15 +608,54 @@ const LiveOverviewPage: React.FC<{ workspaceId: string; onOpenGraph: () => void 
   );
   const artifacts = useMemo(() => flattenRunArtifacts(experiments), [experiments]);
 
+  const sourceSeries = useMemo(
+    () => (sources.length >= 2 ? sources.map((_, idx) => idx + 1) : []),
+    [sources],
+  );
+
+  const experimentSeries = useMemo(
+    () => (experiments.length >= 2 ? experiments.map((_, idx) => idx + 1) : []),
+    [experiments],
+  );
+
+  const runSeries = useMemo(() => {
+    const runs = experiments.flatMap((exp) => exp.runs);
+    return runs.length >= 2 ? runs.map((run) => Math.max(1, run.attempt)) : [];
+  }, [experiments]);
+
+  const { verdictDistribution, verdictTotals } = useMemo(() => {
+    let matched = 0;
+    let mismatched = 0;
+    let pending = 0;
+    for (const exp of experiments) {
+      for (const run of exp.runs) {
+        if (run.verdict === 'match') matched += 1;
+        else if (run.verdict === 'mismatch' || run.verdict === 'failed' || run.status === 'failed') {
+          mismatched += 1;
+        } else {
+          pending += 1;
+        }
+      }
+    }
+    return {
+      verdictDistribution: [
+        { stage: 'Matched', matched, mismatched: 0, pending: 0 },
+        { stage: 'Mismatch / Fail', matched: 0, mismatched, pending: 0 },
+        { stage: 'Pending', matched: 0, mismatched: 0, pending },
+      ],
+      verdictTotals: { matched, mismatched, pending },
+    };
+  }, [experiments]);
+
   if (status === 'loading') {
     return (
-      <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-        <div className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-          LIVE WORKSPACE · DATABASE
-        </div>
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-10 flex items-center justify-center gap-2 text-xs text-[var(--text-dim)]">
-          <Loader2 className="h-4 w-4 animate-spin text-[#f97316]" />
-          Loading sources, claims and experiments from the database…
+      <div className="mx-auto max-w-7xl p-6 space-y-6 animate-fade-in">
+        <Badge variant="outline">Live Workspace · Database</Badge>
+        <div className="border border-border bg-card rounded-specimen p-10">
+          <div className="flex items-center justify-center gap-3 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin text-brand" />
+            <span>Loading sources, claims and experiments from the database…</span>
+          </div>
         </div>
       </div>
     );
@@ -458,236 +663,332 @@ const LiveOverviewPage: React.FC<{ workspaceId: string; onOpenGraph: () => void 
 
   if (status === 'error') {
     return (
-      <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-        <div className="flex items-start gap-2 border border-red-500/40 bg-red-500/10 px-3 py-2 text-[11px] text-red-200 font-sans">
-          <AlertTriangle className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
-          <div className="flex-1">
-            <div className="font-bold">Workspace data unavailable</div>
-            <div>{live?.error ?? 'Failed to load workspace data'}</div>
+      <div className="mx-auto max-w-7xl p-6 space-y-6 animate-fade-in">
+        <div className="flex items-start justify-between gap-3 rounded-specimen border border-destructive/40 bg-destructive/10 p-4 text-sm">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="size-4 mt-0.5 text-destructive shrink-0" />
+            <div>
+              <div className="font-semibold text-foreground">Workspace data unavailable</div>
+              <div className="text-muted-foreground">
+                {live?.error ?? 'Failed to load workspace data'}
+              </div>
+            </div>
           </div>
-          <button
+          <Button
+            variant="outline"
+            size="sm"
             onClick={() => setRevision((value) => value + 1)}
-            className="flex items-center gap-1 text-[10px] text-red-200 hover:text-white"
           >
-            <RefreshCw className="h-3 w-3" />
-            Retry
-          </button>
+            <RefreshCw className="size-3.5" />
+            <span>Retry</span>
+          </Button>
         </div>
-        <div className="border border-dashed border-[var(--border-primary)] bg-[var(--card-bg)] p-8 text-center text-xs text-[var(--text-dim)] font-sans">
-          No values are shown because this page never substitutes fixture data for a live
-          workspace.
+        <div className="border border-border bg-card rounded-specimen p-8">
+          <p className="text-center text-sm text-muted-foreground">
+            No values shown; live workspace never substitutes fixture data.
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto animate-fade-in font-mono">
-      <div className="flex items-center justify-between gap-3">
-        <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-          LIVE WORKSPACE · DATABASE
-        </div>
-        <button
-          onClick={() => setRevision((value) => value + 1)}
-          className="flex items-center gap-1 text-[10px] text-[var(--text-dim)] hover:text-[#f97316]"
-        >
-          <RefreshCw className="h-3 w-3" />
-          Refresh
-        </button>
-      </div>
-
-      {/* 3 KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-            RESEARCH SOURCES
+    <div className="mx-auto max-w-7xl p-6 space-y-6 animate-fade-in">
+      {/* Header Row */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight text-foreground">
+              Workspace Overview
+            </h1>
+            <Badge variant="success">Live Database</Badge>
           </div>
-          <div className="text-3xl font-extrabold text-[var(--text-primary)] my-2">
-            {padCount(counts.sources)}
-          </div>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            Source rows in this workspace
-          </div>
+          <p className="text-sm text-muted-foreground">
+            Persisted counts and experiment outcomes from workspace database.
+          </p>
         </div>
 
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-            EVIDENCE-BACKED CLAIMS
-          </div>
-          <div className="text-3xl font-extrabold text-[#f97316] my-2">
-            {padCount(counts.claims)}
-          </div>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            Claim nodes in this workspace
-          </div>
-        </div>
-
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-5">
-          <div className="text-[10px] uppercase tracking-wider text-[var(--text-dim)]">
-            EXPERIMENT RUNS
-          </div>
-          <div className="text-3xl font-extrabold text-[var(--text-primary)] my-2">
-            {padCount(counts.runs)}
-          </div>
-          <div className="text-[11px] text-[var(--text-dim)]">
-            Recorded run attempts · adapted mode
-          </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setRevision((value) => value + 1)}
+          >
+            <RefreshCw className="size-3.5" />
+            <span>Refresh</span>
+          </Button>
+          <Button size="sm" onClick={onOpenGraph}>
+            <span>Open Research Graph</span>
+            <ArrowRight className="size-4" />
+          </Button>
         </div>
       </div>
 
-      {/* Grid 2: Workspace Activity & Research Question */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Workspace Activity Timeline */}
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-6 space-y-4">
-          <div className="text-xs uppercase font-bold text-[var(--text-primary)] tracking-wide">
-            Workspace activity
-          </div>
-          {activity.length === 0 ? (
-            <div className="border border-dashed border-[var(--border-primary)] bg-[var(--bg-surface)] p-6 text-center space-y-1">
-              <div className="text-xs font-bold text-[var(--text-primary)]">No activity yet</div>
-              <p className="text-[11px] text-[var(--text-dim)] font-sans">
-                Ingest a source or create an experiment plan. Activity is derived from the rows
-                in this workspace.
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-3 pt-1">
-              {activity.map((item, index) => (
-                <div
-                  key={item.key}
-                  className={`flex items-start gap-3 ${
-                    index < activity.length - 1
-                      ? 'border-b border-[var(--border-primary)] pb-3'
-                      : ''
-                  }`}
-                >
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full mt-1 ${ACTIVITY_DOT[item.tone]}`}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-xs text-[var(--text-primary)] font-semibold">
-                      {item.title}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-dim)]">{item.detail}</div>
-                    <div className="text-[10px] text-[var(--text-dim)]">
-                      {formatDate(item.at)}
-                    </div>
-                  </div>
-                  <span className="badge-solid-white !text-[8px] rounded-none">
-                    {item.badge}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      {/* Primary Architectural Instrument Grid */}
+      <div className="relative border border-border bg-card rounded-specimen">
+        <RegistrationCrosshair className="absolute -top-1 -left-1 z-10" />
+        <RegistrationCrosshair className="absolute -top-1 -right-1 z-10" />
+        <RegistrationCrosshair className="absolute -bottom-1 -left-1 z-10" />
+        <RegistrationCrosshair className="absolute -bottom-1 -right-1 z-10" />
 
-        {/* Research Question Card */}
-        <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-6 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
-            <div className="text-xs uppercase font-bold text-[var(--text-primary)] tracking-wide">
-              Research question
+        {/* Row 1: 3 KPI Cells */}
+        <NumberFlowGroup>
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-border border-b border-border">
+            <div className="p-5 sm:p-6">
+              <div className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                Research Sources
+              </div>
+              <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-foreground tabular-nums">
+                <NumberFlow
+                  value={counts.sources}
+                  format={{ minimumIntegerDigits: 2 }}
+                  respectMotionPreference
+                  willChange
+                />
+              </div>
+              <KpiSparkSlot
+                mounted={mounted}
+                data={sourceSeries}
+                color="blue"
+                caption="Cumulative persisted sources"
+                emptyLabel={counts.sources === 0 ? 'No sources ingested' : '1 source persisted'}
+              />
             </div>
-            {researchQuestion ? (
-              <>
-                <h2 className="text-base font-bold text-[var(--text-primary)] leading-snug">
-                  {researchQuestion.title}
-                </h2>
-                <p className="text-xs text-[var(--text-muted)] leading-relaxed font-sans">
-                  {researchQuestion.text ??
-                    'Claim text is unavailable for this node.'}
+
+            <div className="p-5 sm:p-6">
+              <div className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                Evidence-Backed Claims
+              </div>
+              <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-brand tabular-nums">
+                <NumberFlow
+                  value={counts.claims}
+                  format={{ minimumIntegerDigits: 2 }}
+                  respectMotionPreference
+                  willChange
+                />
+              </div>
+              <KpiSparkSlot
+                mounted={mounted}
+                data={experimentSeries}
+                color="orange"
+                caption="Plans anchored to claims"
+                emptyLabel={counts.claims === 0 ? 'No claims extracted' : `${counts.claims} claim node`}
+              />
+            </div>
+
+            <div className="p-5 sm:p-6">
+              <div className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                Experiment Runs
+              </div>
+              <div className="mt-2 font-mono text-3xl font-bold tracking-tight text-foreground tabular-nums">
+                <NumberFlow
+                  value={counts.runs}
+                  format={{ minimumIntegerDigits: 2 }}
+                  respectMotionPreference
+                  willChange
+                />
+              </div>
+              <KpiSparkSlot
+                mounted={mounted}
+                data={runSeries}
+                color="green"
+                caption="Recorded sandbox attempts"
+                emptyLabel={counts.runs === 0 ? 'No runs recorded yet' : '1 run recorded'}
+              />
+            </div>
+          </div>
+        </NumberFlowGroup>
+
+        {/* Row 2: Run Outcomes + Activity + Research Question */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-border">
+          {/* Cell 1: Run Verdicts DitherKit BarChart */}
+          <div className="p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <BarChart3 className="size-4 text-brand" />
+                <span>Run Verdicts</span>
+              </div>
+              <Badge variant="outline">{counts.runs} runs</Badge>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Verification outcomes across persisted runs.
+            </p>
+
+            {counts.runs === 0 ? (
+              <div className="flex h-52 flex-col items-center justify-center rounded-specimen border border-dashed border-border bg-secondary/25 p-4 text-center space-y-1.5">
+                <div className="text-sm font-semibold text-foreground">No runs recorded yet</div>
+                <p className="text-xs text-muted-foreground">
+                  Approve a plan to execute sandbox verification.
                 </p>
-                <div className="text-[10px] text-[var(--text-dim)]">
-                  {researchQuestion.from === 'experiment'
-                    ? 'From the latest experiment plan'
-                    : 'From a claim node · no experiment plan yet'}
+              </div>
+            ) : (
+              <>
+                <div className="relative h-48 w-full">
+                  {mounted && (
+                    <BarChart
+                      data={verdictDistribution}
+                      config={LIVE_VERDICT_CONFIG}
+                      stackType="stacked"
+                      margins={{ top: 24, right: 8, bottom: 26, left: 28 }}
+                      className="h-48 w-full"
+                    >
+                      <Grid horizontal />
+                      <XAxis dataKey="stage" />
+                      <YAxis tickCount={4} />
+                      <Bar dataKey="matched" variant="gradient" isClickable />
+                      <Bar dataKey="mismatched" variant="hatched" isClickable />
+                      <Bar dataKey="pending" variant="dotted" isClickable />
+                      <Legend isClickable />
+                      <ChartTooltip labelKey="stage" />
+                    </BarChart>
+                  )}
+                </div>
+                <div className="border-t border-border pt-2.5">
+                  <BlockLegend config={LIVE_VERDICT_CONFIG} values={verdictTotals} />
                 </div>
               </>
-            ) : (
-              <div className="border border-dashed border-[var(--border-primary)] bg-[var(--bg-surface)] p-6 text-center space-y-1">
-                <div className="text-xs font-bold text-[var(--text-primary)]">
-                  No research question yet
-                </div>
-                <p className="text-[11px] text-[var(--text-dim)] font-sans">
-                  This workspace has no claim nodes. Ingest a source to extract an
-                  evidence-backed claim.
+            )}
+          </div>
+
+          {/* Cell 2: Workspace Activity Timeline */}
+          <div className="p-5 sm:p-6 space-y-4">
+            <div>
+              <h2 className="text-base font-semibold text-foreground">Workspace Activity</h2>
+              <p className="text-sm text-muted-foreground">Recent ingestion, planning, and runs.</p>
+            </div>
+
+            {activity.length === 0 ? (
+              <div className="rounded-specimen border border-dashed border-border bg-secondary/25 p-6 text-center space-y-1.5">
+                <div className="text-sm font-semibold text-foreground">No activity yet</div>
+                <p className="text-xs text-muted-foreground">
+                  Ingest a source or create an experiment plan.
                 </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-border border-t border-border">
+                {activity.map((item) => (
+                  <div key={item.key} className="flex items-start gap-3 py-3">
+                    <span
+                      className={cn(
+                        'size-2 rounded-specimen mt-1.5 shrink-0',
+                        ACTIVITY_DOT[item.tone],
+                      )}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium text-foreground">{item.title}</div>
+                      <div className="text-xs text-muted-foreground truncate">{item.detail}</div>
+                      <div className="text-xs font-mono text-dim mt-0.5 tabular-nums">
+                        {formatDate(item.at)}
+                      </div>
+                    </div>
+                    <Badge variant="outline">{item.badge}</Badge>
+                  </div>
+                ))}
               </div>
             )}
           </div>
 
-          <button
-            onClick={onOpenGraph}
-            className="flex items-center justify-center gap-2 w-full py-2.5 bg-[#f97316] text-black font-bold text-xs hover:bg-[#ea580c] transition shadow-md mt-2"
-          >
-            <span>Open research graph</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          {/* Cell 3: Research Question */}
+          <div className="p-5 sm:p-6 flex flex-col justify-between gap-5">
+            <div className="space-y-3">
+              <div className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+                Active Research Question
+              </div>
+              {researchQuestion ? (
+                <>
+                  <h2 className="font-serif text-lg font-semibold leading-snug text-foreground">
+                    {researchQuestion.title}
+                  </h2>
+                  <p className="text-sm text-muted-foreground leading-relaxed">
+                    {researchQuestion.text ?? 'Claim text is unavailable for this node.'}
+                  </p>
+                  <div className="text-xs font-mono text-dim border-t border-border pt-2.5">
+                    {researchQuestion.from === 'experiment'
+                      ? 'Anchored from latest experiment plan'
+                      : 'From extracted claim node'}
+                  </div>
+                </>
+              ) : (
+                <div className="rounded-specimen border border-dashed border-border bg-secondary/25 p-5 text-center space-y-1">
+                  <div className="text-sm font-semibold text-foreground">No research question yet</div>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Ingest a paper or repository to extract an evidence-backed claim.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <Button className="w-full" onClick={onOpenGraph}>
+              <span>Inspect in Graph</span>
+              <ArrowRight className="size-4" />
+            </Button>
+          </div>
         </div>
       </div>
 
       {/* Recent Artifacts Table */}
-      <div className="border border-[var(--border-primary)] bg-[var(--card-bg)] p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="text-xs uppercase font-bold text-[var(--text-primary)] tracking-wide">
-            Recent artifacts
+      <div className="border border-border bg-card rounded-specimen overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary/30 px-6 py-4">
+          <div>
+            <h2 className="text-base font-semibold text-foreground">Recent Run Artifacts</h2>
+            <p className="text-sm text-muted-foreground">
+              Plots, metrics JSON, and reproducibility notebooks.
+            </p>
           </div>
-          <div className="text-[10px] text-[var(--text-dim)]">
-            {artifacts.length} artifact{artifacts.length === 1 ? '' : 's'} recorded
-          </div>
+          <Badge variant="secondary">
+            {artifacts.length} artifact{artifacts.length === 1 ? '' : 's'}
+          </Badge>
         </div>
 
         {artifacts.length === 0 ? (
-          <div className="border border-dashed border-[var(--border-primary)] bg-[var(--bg-surface)] p-6 text-center space-y-1">
-            <div className="text-xs font-bold text-[var(--text-primary)]">No artifacts yet</div>
-            <p className="text-[11px] text-[var(--text-dim)] font-sans">
-              Artifacts are written by an approved experiment run and appear here afterwards.
+          <div className="p-8 text-center space-y-1">
+            <div className="text-sm font-semibold text-foreground">No artifacts yet</div>
+            <p className="text-xs text-muted-foreground">
+              Artifacts appear once an approved experiment run completes.
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-[var(--border-primary)] text-[10px] text-[var(--text-dim)] uppercase tracking-wider">
-                  <th className="pb-2">ARTIFACT</th>
-                  <th className="pb-2">TYPE</th>
-                  <th className="pb-2">RUN STATUS</th>
-                  <th className="pb-2">VERDICT</th>
-                  <th className="pb-2 text-right">SIZE</th>
+                <tr className="border-b border-border bg-secondary/20 font-mono text-xs text-muted-foreground uppercase tracking-wider">
+                  <th className="px-6 py-3 font-medium">Artifact</th>
+                  <th className="px-6 py-3 font-medium">Type</th>
+                  <th className="px-6 py-3 font-medium">Run Status</th>
+                  <th className="px-6 py-3 font-medium">Verdict</th>
+                  <th className="px-6 py-3 font-medium text-right">Size</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--border-primary)]">
+              <tbody className="divide-y divide-border">
                 {artifacts.slice(0, ARTIFACT_ROW_LIMIT).map((artifact) => (
-                  <tr key={artifact.id} className="hover:bg-[var(--bg-surface-hover)]">
-                    <td className="py-3 font-semibold text-[var(--text-primary)]">
-                      <div className="flex items-center gap-2">
-                        <FileText className="h-3.5 w-3.5 text-sky-400 flex-shrink-0" />
-                        <span className="truncate max-w-[320px]" title={artifact.path}>
+                  <tr key={artifact.id} className="hover:bg-surface-hover transition-colors">
+                    <td className="px-6 py-3.5">
+                      <div className="flex items-center gap-2.5 font-medium text-foreground">
+                        <FileText className="size-4 text-brand shrink-0" />
+                        <span className="truncate max-w-xs" title={artifact.path}>
                           {artifact.path}
                         </span>
                       </div>
-                      <div className="text-[10px] text-[var(--text-dim)] font-normal pl-6">
+                      <div className="text-xs text-muted-foreground pl-6.5 mt-0.5">
                         {artifact.claimTitle} · attempt {artifact.attempt}
                       </div>
                     </td>
-                    <td className="py-3 text-[var(--text-muted)] uppercase">{artifact.kind}</td>
-                    <td className="py-3">
-                      <span className="badge-solid-white !text-[8px] rounded-none uppercase">
-                        {artifact.runStatus}
-                      </span>
+                    <td className="px-6 py-3.5 font-mono text-xs text-muted-foreground uppercase">
+                      {artifact.kind}
                     </td>
-                    <td className="py-3">
+                    <td className="px-6 py-3.5">
+                      <Badge variant="secondary">{artifact.runStatus}</Badge>
+                    </td>
+                    <td className="px-6 py-3.5">
                       {artifact.runVerdict ? (
-                        <span
-                          className={`border px-1.5 py-0.5 uppercase text-[9px] rounded-none ${verdictTone(artifact.runVerdict)}`}
-                        >
+                        <Badge variant={verdictBadgeVariant(artifact.runVerdict)}>
                           {artifact.runVerdict}
-                        </span>
+                        </Badge>
                       ) : (
-                        <span className="text-[10px] text-[var(--text-dim)]">pending</span>
+                        <span className="text-xs font-mono text-dim">pending</span>
                       )}
                     </td>
-                    <td className="py-3 text-right text-[var(--text-dim)]">
+                    <td className="px-6 py-3.5 text-right font-mono text-xs text-muted-foreground tabular-nums">
                       {formatBytes(artifact.bytes)}
                     </td>
                   </tr>
@@ -695,7 +996,7 @@ const LiveOverviewPage: React.FC<{ workspaceId: string; onOpenGraph: () => void 
               </tbody>
             </table>
             {artifacts.length > ARTIFACT_ROW_LIMIT && (
-              <div className="pt-3 text-[10px] text-[var(--text-dim)]">
+              <div className="border-t border-border px-6 py-3 text-xs font-mono text-muted-foreground">
                 Showing {ARTIFACT_ROW_LIMIT} of {artifacts.length} artifacts.
               </div>
             )}
